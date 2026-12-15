@@ -433,20 +433,83 @@ section[id] {
   display: flex;
   gap: 12px;
 }
-.ask input {
+/* The prompt field is liquid glass: a frosted fill, a rim that catches light at its corners, and a sheen that
+   crosses it when it takes focus. */
+.field {
+  --rim: linear-gradient(100deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.14) 16%, rgba(255, 255, 255, 0.06) 50%, rgba(255, 255, 255, 0.14) 84%, rgba(255, 255, 255, 0.45));
+  position: relative;
+  flex: 1;
+  display: flex;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(90% 160% at 0% 0%, rgba(255, 255, 255, 0.1), transparent 55%),
+    radial-gradient(60% 140% at 100% 100%, rgba(255, 255, 255, 0.05), transparent 60%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -16px 30px -24px rgba(255, 255, 255, 0.2),
+    0 18px 40px -26px rgba(0, 0, 0, 0.9);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  transition: box-shadow 0.35s var(--ease), background 0.35s var(--ease);
+}
+/* The rim: a 1px edge lit at the corners, cut out of a full gradient with a mask. */
+.field::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  background: var(--rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+  transition: opacity 0.35s var(--ease);
+}
+.field::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.05) 40%, rgba(255, 255, 255, 0.16) 48%, rgba(255, 255, 255, 0.05) 56%, transparent 66%) 100% 0 / 260% 100% no-repeat;
+  pointer-events: none;
+}
+.field:focus-within {
+  --rim: linear-gradient(100deg, rgba(190, 212, 255, 0.95), rgba(120, 166, 255, 0.3) 16%, rgba(120, 166, 255, 0.12) 50%, rgba(120, 166, 255, 0.3) 84%, rgba(190, 212, 255, 0.7));
+  background:
+    radial-gradient(90% 160% at 0% 0%, rgba(160, 195, 255, 0.14), transparent 55%),
+    radial-gradient(60% 140% at 100% 100%, rgba(120, 166, 255, 0.07), transparent 60%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -16px 30px -24px rgba(170, 200, 255, 0.28),
+    0 0 0 4px rgba(120, 166, 255, 0.07),
+    0 0 44px -12px rgba(120, 166, 255, 0.32),
+    0 18px 40px -26px rgba(0, 0, 0, 0.9);
+}
+.field:focus-within::before {
+  animation: sheen 1.4s var(--ease) both;
+}
+@keyframes sheen {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+.field input {
   flex: 1;
   min-width: 0;
   height: 58px;
   padding: 0 20px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 0;
   border-radius: 0;
   outline: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: transparent;
   color: var(--text);
   font: 400 17px/1 var(--font);
-  transition:
-    background 0.2s var(--ease),
-    border-color 0.2s var(--ease);
 }
 .ask .btn {
   height: 58px;
@@ -458,12 +521,8 @@ section[id] {
   background: var(--text);
   color: rgba(10, 10, 10, 0.4);
 }
-.ask input::placeholder {
+.field input::placeholder {
   color: var(--text-3);
-}
-.ask input:focus {
-  background: rgba(0, 0, 0, 0.45);
-  border-color: var(--accent);
 }
 .sugs {
   display: flex;

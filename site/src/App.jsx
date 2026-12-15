@@ -224,16 +224,18 @@ function Talk({ cfg, error, feed, live, busyRef, slotRef, onDone }) {
             <label htmlFor="q" className="sr">
               Question for Omen
             </label>
-            <input
-              id="q"
-              ref={inputRef}
-              value={q}
-              maxLength={96}
-              autoComplete="off"
-              onChange={(e) => setQ(e.target.value)}
-              disabled={!cfg || !!cur}
-              placeholder={cfg ? 'Ask Omen anything' : 'Connecting'}
-            />
+            <div className="field">
+              <input
+                id="q"
+                ref={inputRef}
+                value={q}
+                maxLength={96}
+                autoComplete="off"
+                onChange={(e) => setQ(e.target.value)}
+                disabled={!cfg || !!cur}
+                placeholder={cfg ? 'Ask Omen anything' : 'Connecting'}
+              />
+            </div>
             <button type="submit" className="btn" disabled={!q.trim() || !cfg || !!cur}>
               Ask
             </button>

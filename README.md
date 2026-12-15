@@ -1,3 +1,5 @@
+<p align="center"><img src=".github/assets/omen-banner.webp" alt="Omen-1, the first CLM on Solana. A question is answered on chain as the particle sphere pulses with each transaction." width="100%"></p>
+
 # Omen-1
 
 Omen-1 is a Consensus Language Model (CLM). Its weights are stored in a Solana account and a Solana program runs them, so every answer is computed by validators and settled like any other transaction.
