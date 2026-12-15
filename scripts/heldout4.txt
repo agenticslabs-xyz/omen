@@ -1,0 +1,62 @@
+# held-out questions for the v3 router, written 2026-12-15 before any v3 result. Never add these to the corpus.
+# A: new wording for covered topics, should answer on topic
+what exactly is omen
+which group made this thing
+what is the reason you were built
+how many weights are in you
+explain your architecture to me
+which network do you run on
+do you have any feelings at all
+will you remember what i typed
+can your weights ever be edited
+how long have you been running
+why does a reply take a while
+who pays when i ask something
+tell me what a validator is
+explain what alpenglow changed
+how does solana agree on blocks
+what does an account hold
+how much is one lamport
+what is the solana vm
+can you give me some sol
+are you the same as chatgpt
+good morning omen
+hey whats up
+thanks a lot
+tell me something funny
+is solana really decentralised
+what does a leader validator do
+how do i check your work in the explorer
+should i buy sol right now
+are you a threat to humans
+what is a stake account used for
+# L: live chain questions, should answer with the right live topic
+what slot are we in right now
+which slot is the network on
+is the network alive right now
+what is the time right now
+what time does the chain think it is
+what is todays date on chain
+which day of the week is it
+which epoch is the network in
+how much of this epoch is left
+give me a fresh hash from the chain
+how many questions have people asked you
+how many letters have you written so far
+what can you read from the chain right now
+# D: unrelated, should go beyond the chain
+how do i bake sourdough bread
+who won the world cup in 2018
+what is the tallest building in the world
+how do i get rid of ants
+what is the square root of 81
+can you recommend a good book
+what is a good stretch for back pain
+how many bones are in the human body
+what is the population of tokyo
+how do i change a tyre on a bike
+which planet is the hottest
+what is the best programming language
+how do bees make honey
+when was the printing press invented
+how do i make my plants grow faster

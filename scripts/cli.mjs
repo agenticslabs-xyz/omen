@@ -1,0 +1,321 @@
+#!/usr/bin/env node
+// solana-model command line.
+//
+//   node scripts/cli.mjs keygen <file>
+//   node scripts/cli.mjs upload  --rpc URL --program ID --payer KEYPAIR --blob model/out/model.bin [--model KEYPAIR]
+//   node scripts/cli.mjs info    --rpc URL --model ID
+//   node scripts/cli.mjs run     --rpc URL --program ID --model ID --payer PUBKEY_OR_KEYPAIR [--prompt TEXT] [--n 100] [--seed 1] [--tau 205] [--per 2]
+//   node scripts/cli.mjs verify  --rpc URL --program ID --model ID --payer ... --vectors model/out/model.vectors.json
+//   node scripts/cli.mjs boot    --rpc URL --program ID --model ID --payer KEYPAIR
+//   node scripts/cli.mjs ask     --rpc URL --program ID --model ID --payer KEYPAIR [--parallel 6] QUESTION...
+//   node scripts/cli.mjs sweep   --rpc URL --program ID --payer KEYPAIR [--after 4500]
+import crypto from "node:crypto";
+import fs from "node:fs";
+import {
+  Rpc, b58decode, b58encode, b64decode, compileMessage, concat, createAccountIx, serializeTx, setComputeLimit, u16le, u32le,
+} from "../web/sol.js";
+import * as gru from "../web/gru.js";
+import * as omen from "../web/omen.js";
+
+const HDR = 80;
+const SESS_HDR = 88;
+const CHUNK = 900;
+
+function args() {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const o = { _: [] };
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i].startsWith("--")) o[rest[i].slice(2)] = rest[++i];
+    else o._.push(rest[i]);
+  }
+  return [cmd, o];
+}
+
+function loadKeypair(file) {
+  const raw = Uint8Array.from(JSON.parse(fs.readFileSync(file, "utf8")));
+  const seed = raw.subarray(0, 32);
+  const key = crypto.createPrivateKey({
+    key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8",
+  });
+  return { pubkey: raw.subarray(32, 64), address: b58encode(raw.subarray(32, 64)), sign: (m) => new Uint8Array(crypto.sign(null, m, key)) };
+}
+
+function keygen(file) {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
+  const d = Buffer.from(privateKey.export({ format: "jwk" }).d, "base64url");
+  const x = Buffer.from(publicKey.export({ format: "jwk" }).x, "base64url");
+  fs.writeFileSync(file, JSON.stringify([...d, ...x]));
+  return b58encode(x);
+}
+
+const pubkeyOf = (s) => (fs.existsSync(s) ? loadKeypair(s).pubkey : b58decode(s));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function send(rpc, payer, instructions, extraSigners = []) {
+  const signers = new Map([[payer.address, payer], ...extraSigners.map((k) => [k.address, k])]);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const bh = await rpc.blockhash();
+    const { message, signers: need } = compileMessage(payer.pubkey, instructions, bh);
+    const tx = serializeTx(message, need.map((k) => signers.get(k).sign(message)));
+    let sig;
+    try {
+      sig = await rpc.call("sendTransaction", [Buffer.from(tx).toString("base64"), { encoding: "base64", preflightCommitment: "confirmed" }]);
+    } catch (e) {
+      if (/Blockhash not found/.test(e.message)) continue;
+      throw e;
+    }
+    for (let i = 0; i < 60; i++) {
+      await sleep(500);
+      const st = (await rpc.call("getSignatureStatuses", [[sig]])).value[0];
+      if (st?.err) throw new Error(`tx ${sig} failed: ${JSON.stringify(st.err)}`);
+      if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return sig;
+    }
+  }
+  throw new Error("transaction not confirmed after retries");
+}
+
+async function upload(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const payer = loadKeypair(o.payer);
+  const blob = new Uint8Array(fs.readFileSync(o.blob));
+  const modelFile = o.model || "keys/model.json";
+  if (!fs.existsSync(modelFile)) keygen(modelFile);
+  const model = loadKeypair(modelFile);
+  const space = HDR + blob.length;
+  let acc = await rpc.getAccount(model.address);
+  let fees = 0;
+  if (!acc) {
+    const lamports = await rpc.call("getMinimumBalanceForRentExemption", [space]);
+    console.log(`creating model account ${model.address}: ${space} bytes, rent ${lamports / 1e9} SOL`);
+    await send(rpc, payer, [
+      createAccountIx(payer.pubkey, model.pubkey, lamports, space, program),
+      { programId: program, keys: [{ pubkey: model.pubkey, isSigner: false, isWritable: true }, { pubkey: payer.pubkey, isSigner: true, isWritable: false }], data: concat([0], u32le(blob.length)) },
+    ], [model]);
+    fees++;
+    acc = await rpc.getAccount(model.address);
+  }
+  if (acc.data[4] === 1) { console.log("model already frozen"); return; }
+  const onchain = acc.data.subarray(HDR);
+  const todo = [];
+  for (let off = 0; off < blob.length; off += CHUNK) {
+    const part = blob.subarray(off, Math.min(off + CHUNK, blob.length));
+    if (!part.every((b, i) => onchain[off + i] === b)) todo.push([off, part]);
+  }
+  console.log(`${todo.length} of ${Math.ceil(blob.length / CHUNK)} chunks to write`);
+  const keys = [{ pubkey: model.pubkey, isSigner: false, isWritable: true }, { pubkey: payer.pubkey, isSigner: true, isWritable: false }];
+  let done = 0;
+  const workers = Array.from({ length: Number(o.parallel || 8) }, async () => {
+    while (todo.length) {
+      const [off, part] = todo.shift();
+      await send(rpc, payer, [{ programId: program, keys, data: concat([1], u32le(off), part) }]);
+      fees++;
+      if (++done % 25 === 0) console.log(`  ${done} written`);
+    }
+  });
+  await Promise.all(workers);
+  const check = (await rpc.getAccount(model.address)).data.subarray(HDR);
+  if (!check.every((b, i) => b === blob[i])) throw new Error("on-chain bytes differ after upload; run upload again");
+  const sig = await send(rpc, payer, [setComputeLimit(1_400_000), { programId: program, keys, data: Uint8Array.of(2) }]);
+  fees++;
+  const final = await rpc.getAccount(model.address);
+  const want = crypto.createHash("sha256").update(blob).digest("hex");
+  const got = Buffer.from(final.data.subarray(48, 80)).toString("hex");
+  console.log(`frozen in ${sig}\nsha256 on chain ${got}\nsha256 local    ${want}\n${got === want ? "MATCH" : "MISMATCH"}`);
+  console.log(`model ${model.address}  transactions ${fees}`);
+}
+
+async function fetchModel(rpc, address) {
+  const acc = await rpc.getAccount(address);
+  if (!acc) throw new Error("model account not found");
+  if (Buffer.from(acc.data.subarray(0, 4)).toString() !== "SOLM") throw new Error("not a model account");
+  const blob = acc.data.subarray(HDR);
+  const sha = crypto.createHash("sha256").update(blob).digest("hex");
+  return { acc, blob, sha, frozen: acc.data[4] === 1, stored: Buffer.from(acc.data.subarray(48, 80)).toString("hex"), m: gru.parseModel(blob) };
+}
+
+async function info(o) {
+  const rpc = new Rpc(o.rpc);
+  const { acc, blob, sha, frozen, stored, m } = await fetchModel(rpc, o.model);
+  console.log({ owner: acc.owner, lamports: acc.lamports, bytes: acc.data.length, frozen, H: m.H, V: m.V, sha256: sha, storedHashMatches: sha === stored, authority: b58encode(acc.data.subarray(16, 48)), blob: blob.length });
+}
+
+// Run on chain (simulated), `per` characters per call. Returns text and compute units per call.
+async function chainRun(rpc, program, model, payer, m, { prompt, n, seed, tau, per, h0 }) {
+  const stoi = new Map(m.vocab.map((c, i) => [c, i]));
+  const ids = [...prompt].map((c) => { if (!stoi.has(c)) throw new Error(`character ${JSON.stringify(c)} not in vocab`); return stoi.get(c); });
+  let h = h0 ? Int8Array.from(h0) : new Int8Array(m.H), rng = seed;
+  const units = [];
+  const call = async (feed, nGen) => {
+    const ix = {
+      programId: program,
+      keys: [{ pubkey: model, isSigner: false, isWritable: false }],
+      data: concat([3], u16le(tau), u32le(rng), [nGen], Uint8Array.from(h, (v) => v & 255), Uint8Array.from(feed)),
+    };
+    const r = await rpc.simulate(payer, [setComputeLimit(1_400_000), ix]);
+    if (r.err) throw new Error(`simulate failed: ${JSON.stringify(r.err)}\n${(r.logs || []).join("\n")}`);
+    units.push(r.unitsConsumed);
+    const rd = b64decode(r.returnData.data[0]);
+    rng = new DataView(rd.buffer).getUint32(0, true);
+    h = Int8Array.from(rd.subarray(4, 4 + m.H));
+    return [...rd.subarray(4 + m.H)];
+  };
+  for (let i = 0; i < ids.length; i += per) await call(ids.slice(i, i + per), 0);
+  const out = [];
+  while (out.length < n) {
+    const k = Math.min(per, n - out.length);
+    out.push(...(await call([], k)));
+    process.stdout.write(out.slice(-k).map((c) => m.vocab[c]).join(""));
+  }
+  process.stdout.write("\n");
+  return { text: out.map((c) => m.vocab[c]).join(""), rng, h, units };
+}
+
+async function run(o) {
+  const rpc = new Rpc(o.rpc);
+  const { m } = await fetchModel(rpc, o.model);
+  const prompt = (o.prompt ?? "\n").replace(/\\n/g, "\n");
+  process.stdout.write(prompt);
+  const r = await chainRun(rpc, b58decode(o.program), b58decode(o.model), pubkeyOf(o.payer), m, {
+    prompt, n: Number(o.n || 100), seed: Number(o.seed || 1), tau: Number(o.tau ?? m.tauDefault), per: Number(o.per || 1),
+  });
+  console.log(`compute units per call: min ${Math.min(...r.units)} max ${Math.max(...r.units)}`);
+}
+
+async function verify(o) {
+  const rpc = new Rpc(o.rpc);
+  const { m, sha } = await fetchModel(rpc, o.model);
+  const v = JSON.parse(fs.readFileSync(o.vectors, "utf8"));
+  console.log(`on-chain sha256 ${sha}\nvectors  sha256 ${v.sha256}\n${sha === v.sha256 ? "same model" : "DIFFERENT MODEL"}`);
+  let ok = true;
+  for (const t of v.vectors.slice(0, Number(o.count || v.vectors.length))) {
+    if (t.topic !== undefined) {
+      // v3: the writer from a topic's start state with an empty mind.
+      const h0 = omen.startState(m, t.topic, new Int8Array(m.H));
+      const js = omen.writeReply({ ...m, tauDefault: t.tau }, { index: 0, slot: 0 }, new Int8Array(m.H), t.topic, t.seed);
+      process.stdout.write(`--- topic ${m.router.labels[t.topic]} seed ${t.seed} tau ${t.tau}\n`);
+      const chain = await chainRun(rpc, b58decode(o.program), b58decode(o.model), pubkeyOf(o.payer), m, {
+        prompt: "", n: t.out.length, seed: t.seed, tau: t.tau, per: Number(o.per || 1), h0,
+      });
+      const same = chain.text === t.out && js.raw === t.out;
+      ok &&= same;
+      console.log(`python==chain ${chain.text === t.out}  js==chain ${js.raw === chain.text}  units max ${Math.max(...chain.units)}`);
+      continue;
+    }
+    const n = Math.min(t.n, Number(o.n || t.n));
+    const stoi = new Map(m.vocab.map((c, i) => [c, i]));
+    const js = gru.run(m, { tau: t.tau, rng: t.seed, nGen: n, h: new Int8Array(m.H), feed: [...t.prompt].map((c) => stoi.get(c)) });
+    const jsText = js.out.map((c) => m.vocab[c]).join("");
+    process.stdout.write(`--- ${JSON.stringify(t.prompt)} seed ${t.seed} tau ${t.tau}\n${t.prompt}`);
+    const chain = await chainRun(rpc, b58decode(o.program), b58decode(o.model), pubkeyOf(o.payer), m, {
+      prompt: t.prompt, n, seed: t.seed, tau: t.tau, per: Number(o.per || 1),
+    });
+    const py = t.out.slice(0, n);
+    const same = chain.text === py && jsText === py;
+    ok &&= same;
+    console.log(`python==chain ${chain.text === py}  js==chain ${jsText === chain.text}  units max ${Math.max(...chain.units)}`);
+  }
+  console.log(ok ? "ALL MATCH" : "MISMATCH");
+  if (!ok) process.exitCode = 1;
+}
+
+async function boot(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const model = b58decode(o.model);
+  const payer = loadKeypair(o.payer);
+  const [mind, bump] = await omen.mindAddress(program, model);
+  if (await rpc.getAccount(b58encode(mind))) { console.log(`mind already exists: ${b58encode(mind)}`); return; }
+  const sig = await send(rpc, payer, [omen.bootIx(program, mind, bump, model, payer.pubkey)]);
+  console.log(`OMEN-1 ONLINE. mind ${b58encode(mind)}\nboot transaction ${sig}`);
+}
+
+// Asks Omen a question the way the relayer will: one ask transaction, then step transactions several at a time,
+// then absorb. Checks the stored reply against the local reference.
+async function ask(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const modelPk = b58decode(o.model);
+  const payer = loadKeypair(o.payer);
+  const { m } = await fetchModel(rpc, o.model);
+  const query = o._.join(" ") || o.q || "WHO ARE YOU";
+  const parallel = Number(o.parallel || 6);
+  const [mind] = await omen.mindAddress(program, modelPk);
+  const before = omen.parseMind((await rpc.getAccount(b58encode(mind))).data, m.H);
+  const [reply, rbump] = await omen.replyAddress(program, mind, before.asks);
+  const replyAddr = b58encode(reply);
+  const t0 = Date.now();
+  const askSig = await send(rpc, payer, omen.withBudget(omen.askIx(program, mind, reply, rbump, modelPk, payer.pubkey, query), omen.ASK_UNITS));
+  const per = Number(o.per || 1);
+  console.log(`> ${query}\nreply #${before.asks} ${replyAddr}\nask ${askSig}`);
+  let seq = 0, txs = 1, failed = 0, units = [];
+  for (;;) {
+    const r = omen.parseReply((await rpc.getAccount(replyAddr)).data, m.H);
+    if (r.phase === 2) break;
+    const left = Math.ceil((omen.MAX_RAW - r.raw) / per);
+    const k = Math.min(parallel, left);
+    if (o.measure) {
+      const sim = await rpc.simulate(payer.pubkey, omen.withBudget(omen.stepIx(program, reply, modelPk, per, 65535)));
+      if (!sim.err) units.push(["write", sim.unitsConsumed]);
+    }
+    const res = await Promise.allSettled(Array.from({ length: k }, () =>
+      send(rpc, payer, omen.withBudget(omen.stepIx(program, reply, modelPk, per, seq++)))));
+    txs += k;
+    failed += res.filter((x) => x.status === "rejected").length;
+    const now = omen.parseReply((await rpc.getAccount(replyAddr)).data, m.H);
+    process.stdout.write(`\r${now.text}`);
+  }
+  const last = omen.parseReply((await rpc.getAccount(replyAddr)).data, m.H);
+  const balBefore = (await rpc.call("getBalance", [payer.address, { commitment: "confirmed" }])).value;
+  const absorbSig = await send(rpc, payer, [omen.absorbIx(program, mind, reply, modelPk, payer.pubkey)]);
+  txs++;
+  const balAfter = (await rpc.call("getBalance", [payer.address, { commitment: "confirmed" }])).value;
+  // The reply account is gone now. Everything is checked from the absorb transaction's logs.
+  const tx = await rpc.call("getTransaction", [absorbSig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+  const ev = omen.parseEvidence(tx.meta.logMessages);
+  const ref = omen.referenceReply(m, ev);
+  const askTx = await rpc.call("getTransaction", [askSig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+  const askLogs = askTx.meta.logMessages;
+  console.log(`\nask used ${askTx.meta.computeUnitsConsumed} units`);
+  for (const l of askLogs.filter((x) => x.includes("OMEN-1"))) console.log(l.replace("Program log: ", ""));
+  console.log(`router here: ${m.router.labels[ref.route.topic]} (lead ${ref.route.margin}), program: ${m.router.labels[ev.topic]} (lead ${ev.lead})`);
+  console.log(`raw: ${JSON.stringify(ref.raw)}`);
+  const after = omen.parseMind((await rpc.getAccount(b58encode(mind))).data, m.H);
+  const gone = !(await rpc.getAccount(replyAddr));
+  console.log(`\n--- ${ev.text.length} letters, ${txs} transactions (${failed} steps arrived after the end), ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  console.log(`slot ${ev.slot}, age ${last.age} slots, letters before ${last.lettersBefore}, mind letters now ${after.letters}`);
+  console.log(`absorb ${absorbSig}\nreply account closed: ${gone}, payer balance change ${balAfter - balBefore} lamports`);
+  console.log(`evidence text equals account text: ${ev.text === last.text}`);
+  console.log(`matches local reference from logs alone: ${ref.text === ev.text}${ref.text === ev.text ? "" : "\nreference: " + ref.text}`);
+  console.log(`mind took reply state: ${after.h.every((v, i) => v === last.h[i])}`);
+  if (o.logs) console.log(tx.meta.logMessages.join("\n"));
+  for (const kind of ["write"]) {
+    const u = units.filter((x) => x[0] === kind).map((x) => x[1]);
+    if (u.length) console.log(`step compute (${kind}): min ${Math.min(...u)} max ${Math.max(...u)} over ${u.length} samples`);
+  }
+}
+
+// Closes replies the payer opened that nobody finished, once the program allows it.
+async function sweep(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const payer = loadKeypair(o.payer);
+  const accs = await rpc.call("getProgramAccounts", [o.program, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length: 120 },
+    filters: [{ memcmp: { offset: 0, bytes: b58encode(new TextEncoder().encode("RPLY")) } }, { memcmp: { offset: 88, bytes: payer.address } }] }]);
+  const slot = await rpc.call("getSlot", [{ commitment: "confirmed" }]);
+  console.log(`${accs.length} open replies paid by ${payer.address}`);
+  let closed = 0;
+  for (const a of accs) {
+    const d = b64decode(a.account.data[0]);
+    const asked = Number(new DataView(d.buffer).getBigUint64(48, true));
+    if (slot < asked + Number(o.after || 4500)) continue;
+    try { await send(rpc, payer, [omen.expireIx(program, b58decode(a.pubkey), payer.pubkey)]); closed++; }
+    catch (e) { console.log(`${a.pubkey}: ${e.message.slice(0, 200)}`); }
+  }
+  console.log(`closed ${closed}`);
+}
+
+const [cmd, o] = args();
+const cmds = { upload, info, run, verify, boot, ask, sweep, keygen: async () => console.log(keygen(o._[0])) };
+if (!cmds[cmd]) { console.error("commands: " + Object.keys(cmds).join(", ")); process.exit(2); }
+cmds[cmd](o).catch((e) => { console.error(e.message); process.exit(1); });

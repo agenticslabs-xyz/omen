@@ -1,0 +1,54 @@
+name = "omen-relayer"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Local settings. For devnet, change these and put RELAYER_KEY in a secret (wrangler secret put RELAYER_KEY).
+# Closes abandoned replies and returns their rent.
+[triggers]
+crons = ["*/30 * * * *"]
+
+[vars]
+CLUSTER = "localnet"
+RPC_URL = "http://127.0.0.1:8899"
+PROGRAM_ID = "DHcJ1q7xg6DmmsYCdCAn4udhT8eyED77evpvnxySdEMP"
+MODEL_ID = "J6evzFayEsVjujeYV8eS1waPQghsVAz8LztCT2y8nhco"
+LETTERS_PER_STEP = "2"
+ASKS_PER_HOUR = "30"
+
+# Rate limits per visitor, enforced across Cloudflare. A question needs about one step call a second while it is written.
+[[ratelimits]]
+name = "ASK_LIMIT"
+namespace_id = "7001"
+simple = { limit = 4, period = 60 }
+
+[[ratelimits]]
+name = "STEP_LIMIT"
+namespace_id = "7002"
+simple = { limit = 150, period = 60 }
+
+# Devnet. Run locally with: npx wrangler dev --env devnet (key in .dev.vars.devnet).
+# RELAYER_KEY and RPC_URL are secrets: .dev.vars.devnet locally, and when deployed
+#   wrangler secret put RELAYER_KEY --env devnet
+#   wrangler secret put RPC_URL --env devnet
+# The public devnet endpoint refuses requests from Workers, so RPC_URL is a provider URL with its key.
+# PUBLIC_RPC keeps the browser on the public endpoint so that key never reaches the page.
+[env.devnet]
+# The site and the relayer share one origin. Requests for files are served from site/dist, everything else reaches the Worker.
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "omen.agenticslabs.xyz", custom_domain = true }]
+assets = { directory = "../site/dist" }
+ratelimits = [
+  { name = "ASK_LIMIT", namespace_id = "7001", simple = { limit = 4, period = 60 } },
+  { name = "STEP_LIMIT", namespace_id = "7002", simple = { limit = 150, period = 60 } },
+]
+
+[env.devnet.vars]
+ALLOWED_ORIGIN = "https://omen.agenticslabs.xyz"
+CLUSTER = "devnet"
+PUBLIC_RPC = "https://api.devnet.solana.com"
+PUBLIC_WS = "wss://api.devnet.solana.com"
+PROGRAM_ID = "DHcJ1q7xg6DmmsYCdCAn4udhT8eyED77evpvnxySdEMP"
+MODEL_ID = "J6evzFayEsVjujeYV8eS1waPQghsVAz8LztCT2y8nhco"
+LETTERS_PER_STEP = "2"
+ASKS_PER_HOUR = "30"

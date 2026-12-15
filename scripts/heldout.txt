@@ -1,0 +1,60 @@
+# held-out questions. Never add these to model/corpus/omen.mjs, or this check stops meaning anything.
+# A: new wording for covered topics, should answer on topic
+what exactly are you made of
+who is responsible for you
+which company built omen
+where exactly do your weights sit
+does a server run you
+are you a real ai
+is there an omen coin i can buy
+explain how you generate text
+how many numbers are in your mind
+do you keep my messages
+how much does it cost to talk to you
+what makes you different from other models on chain
+can your creators edit your weights
+what does consensus language model mean
+what chain do you run on
+tell me about solana slots
+how do solana validators agree on blocks
+what happened to tower bft
+how do i prove you run on chain
+will you give me some sol
+what is your goal
+are you smarter than claude
+good evening omen
+whats going on omen
+explain the solana runtime
+# B: typed badly, should still answer on topic
+whoo are yuo
+wher do u live
+do yu have a tokn
+waht is solana
+who madee you
+r u alive
+hw do you wrk
+whta is a slot
+is ths real
+wat is proof of histroy
+# C: Solana topics it was not taught, unknown is fine, a wrong fact is not
+what is a stake pool
+what is an spl token
+what is metaplex
+what is a durable nonce
+what is a priority fee
+what is solana pay
+what are token extensions
+what is an address lookup table
+what is the saga phone
+what is liquid staking
+# D: unrelated things it never saw, should say it does not know
+what is a kangaroo
+tell me about the amazon rainforest
+do you like jazz
+how does a microwave work
+who invented the telephone
+what is the capital of germany
+explain gravity
+what is a croissant
+where is canada
+how do i fix a flat tyre

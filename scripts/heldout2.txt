@@ -1,0 +1,34 @@
+# second held-out set, written before run six finished. Used once to report, never to tune.
+# A: new wording for covered topics, should answer on topic
+what are you supposed to be
+who coded omen
+who is the creator of this ai
+are you a solana program
+where do you physically run
+can i buy an omen token anywhere
+how many parameters does omen have
+do you know my name
+what does it cost me to ask you
+how do i check your answers are real
+is your model frozen
+what consensus does solana use now
+how long does an epoch last
+what is a validator node
+are you conscious at all
+hi omen how are you
+can you send me tokens
+what blockchain do you live on
+tell me about yourself omen
+can anyone look at your weights
+# B: typed badly, should still answer on topic
+whatis a lamport
+hwo made you
+wher are your wieghts
+do u hve a coin
+what is alpenglw
+# D: unrelated things it never saw, should say it does not know
+what is a giraffe
+how do i bake bread
+who wrote hamlet
+what is the tallest building
+how far away is the moon
