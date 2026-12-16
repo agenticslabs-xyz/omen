@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { orb } from './Orb.jsx';
 import { melody } from '../../../web/art.js';
@@ -9,6 +9,8 @@ const PURPLE = [140, 92, 250], BLUE = [59, 115, 250], CYAN = [33, 212, 237];
 const NOTE_NAMES = ['C', 'C sharp', 'D', 'E flat', 'E', 'F', 'F sharp', 'G', 'A flat', 'A', 'B flat', 'B'];
 const EIGHTH = 0.16; // seconds, about the pace of a reel
 const RANGE = 24; // the song's notes run from a fourth below the key to two octaves above that
+const HOME = 5; // the key note's place in that range, and again an octave up
+const SCALES = { MAJOR: [0, 2, 4, 5, 7, 9, 11], DORIAN: [0, 2, 3, 5, 7, 9, 10], MIXOLYDIAN: [0, 2, 4, 5, 7, 9, 10], MINOR: [0, 2, 3, 5, 7, 8, 10] };
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 function colour(k) {
@@ -141,8 +143,7 @@ function Dots({ px, known, instant }) {
 
 // ---- song ----
 
-// The song as a line of notes across its 64 steps, high notes higher, filling in as Omen sings. The note playing
-// now is lit and a thin line marks it.
+// The notes sung so far, each with its start step, length in steps and place in the pitch range.
 function notesOf(art, song) {
   const vocab = art.art.song.vocab;
   const notes = [];
@@ -157,24 +158,108 @@ function notesOf(art, song) {
   return notes;
 }
 
-function Roll({ art, song, at, tall }) {
+// The song as a signal on a grid of its own scale: each note a level step at its pitch, a line through the melody
+// and a soft fill beneath it, coloured along the song. The key note's lines are brighter and its fifth's a little.
+// Every song shares one pitch window, so the grid stays still while notes arrive. A leap wider than a fifth breaks
+// the line and gets a faint dotted link instead, so a melody that jumps between registers stays readable.
+// While Omen sings, a cursor marks where the next note goes. While it plays, what has sounded is lit, what is to
+// come is dim, and the note sounding is white.
+function Signal({ art, song, at, tall, live }) {
+  const box = useRef(null);
+  const [size, setSize] = useState({ w: 640, h: tall ? 160 : 64 });
+  useLayoutEffect(() => {
+    const el = box.current;
+    const fit = () => setSize((o) => (o.w === el.clientWidth && o.h === el.clientHeight ? o : { w: el.clientWidth || o.w, h: el.clientHeight || o.h }));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const id = 's' + useId().replace(/[^a-zA-Z0-9]/g, '');
   const steps = art.art.sng.steps;
   const notes = notesOf(art, song);
-  const W = 640, H = tall ? 160 : 96, pad = tall ? 12 : 8;
+  const { w, h } = size;
+  const [T, R, B, L] = tall ? [22, 6, 10, 6] : [6, 4, 6, 4];
+  const x = (p) => L + (p / steps) * (w - L - R);
+  const y = (k) => T + ((RANGE + 0.5 - k) / (RANGE + 1)) * (h - T - B);
+  const known = song.sung > 0;
+  const scale = SCALES[art.art.sng.labels[song.mode]] || SCALES.MAJOR;
+
+  const grid = [];
+  for (let k = 0; k <= RANGE; k++) {
+    const d = (((k - HOME) % 12) + 12) % 12;
+    if (known ? !scale.includes(d) : d % 4 !== 0) continue;
+    const c = !known ? 'rgba(255,255,255,.04)' : d === 0 ? 'rgba(120,166,255,.34)' : d === 7 ? 'rgba(120,166,255,.14)' : 'rgba(255,255,255,.045)';
+    grid.push(<line key={'k' + k} x1={L} x2={w - R} y1={y(k)} y2={y(k)} stroke={c} />);
+  }
+  for (let b = 0; b <= 8; b++) {
+    const xb = x((b * steps) / 8);
+    grid.push(<line key={'b' + b} x1={xb} x2={xb} y1={T - (tall ? 6 : 0)} y2={h - B} stroke="rgba(255,255,255,.075)" />);
+    if (tall && b < 8) grid.push(<text key={'n' + b} x={xb + 4} y={T - 9} className="art-signal-bar">{b + 1}</text>);
+    if (tall && b < 8) for (let q = 2; q < 8; q += 2) grid.push(<line key={'q' + b + q} x1={x((b * steps) / 8 + (q * steps) / 64)} x2={x((b * steps) / 8 + (q * steps) / 64)} y1={h - B - 3} y2={h - B} stroke="rgba(255,255,255,.16)" />);
+  }
+
+  const pts = notes.map((n, i) => ({ i, k: n.k, x0: x(n.pos), x1: x(n.pos + n.len), y: y(n.k), c: `rgb(${colour(n.pos / steps).join(',')})`, jump: i > 0 && Math.abs(n.k - notes[i - 1].k) > 7 }));
+  let line = '', fill = '', run = [];
+  const flush = () => {
+    if (run.length > 1) fill += `M${run[0].x0},${h - B}` + run.map((p) => `L${p.x0},${p.y}L${p.x1},${p.y}`).join('') + `L${run[run.length - 1].x1},${h - B}Z`;
+    run = [];
+  };
+  pts.forEach((p, i) => {
+    line += (i === 0 || p.jump ? `M${p.x0},${p.y}` : `L${p.x0},${p.y}`) + `L${p.x1},${p.y}`;
+    if (p.jump) flush();
+    run.push(p);
+  });
+  flush();
+  const body = (
+    <>
+      {pts.filter((p) => p.jump).map((p) => <line key={'j' + p.i} x1={p.x0} x2={p.x0} y1={pts[p.i - 1].y} y2={p.y} stroke={p.c} strokeOpacity=".22" strokeDasharray="2 3" />)}
+      <path d={fill} fill={`url(#${id}f)`} />
+      <path d={line} fill="none" stroke={`url(#${id}g)`} strokeWidth="1.8" strokeLinejoin="round" />
+      {pts.map((p) => (p.i === at ? null : <circle key={'d' + p.i} cx={p.x0} cy={p.y} r="1.7" fill={p.c} />))}
+    </>
+  );
+  const playing = at >= 0 && pts[at];
+  const xp = playing ? x(notes[at].pos + notes[at].len / 2) : 0;
+  const cursor = live && known && !playing ? x(song.sung) : null;
   return (
-    <svg className={`art-roll ${tall ? 'is-tall' : ''}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-      {at >= 0 && notes[at] && <rect className="head" x={((notes[at].pos + notes[at].len / 2) / steps) * W - 1} y="0" width="2" height={H} />}
-      {notes.map((n, i) => {
-        const x = (n.pos / steps) * W;
-        const w = Math.max(5, (n.len / steps) * W - 3);
-        const y = H - pad - (n.k / RANGE) * (H - 2 * pad);
-        const [r, g, b] = colour(n.pos / steps);
-        const on = at === i;
-        const op = on ? 1 : at >= 0 ? (i < at ? 0.55 : 0.22) : 0.8;
-        const hgt = tall ? 10 : 8;
-        // Notes come eight to a transaction. Each one fades in a little after the one before it.
-        return <rect key={i} x={x} y={y - (on ? hgt : hgt / 2)} width={w} height={on ? hgt * 2 : hgt} rx={hgt / 2} fill={on ? '#fff' : `rgb(${r},${g},${b})`} opacity={op} className={on ? 'on' : undefined} style={{ animationDelay: `${(n.pos % 8) * 60}ms` }} />;
-      })}
+    <svg ref={box} className={`art-roll ${tall ? 'is-tall' : ''}`} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <defs>
+        <linearGradient id={id + 'g'} x1={L} x2={w - R} y1="0" y2="0" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor={`rgb(${colour(0).join(',')})`} />
+          <stop offset=".5" stopColor={`rgb(${colour(0.5).join(',')})`} />
+          <stop offset="1" stopColor={`rgb(${colour(1).join(',')})`} />
+        </linearGradient>
+        <linearGradient id={id + 'f'} x1="0" x2="0" y1={T} y2={h - B} gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#5a7dff" stopOpacity=".2" />
+          <stop offset="1" stopColor="#5a7dff" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={id + 't'} x1="0" x2="1">
+          <stop offset="0" stopColor="#78a6ff" stopOpacity="0" />
+          <stop offset="1" stopColor="#78a6ff" stopOpacity=".16" />
+        </linearGradient>
+        {playing && (
+          <>
+            <clipPath id={id + 'a'}><rect x="0" y="0" width={xp} height={h} /></clipPath>
+            <clipPath id={id + 'b'}><rect x={xp} y="0" width={w} height={h} /></clipPath>
+          </>
+        )}
+      </defs>
+      {grid}
+      {cursor !== null && <line className="art-signal-cursor" x1={cursor} x2={cursor} y1={T} y2={h - B} />}
+      {playing ? (
+        <>
+          <rect x={xp - 36} y={T} width="36" height={Math.max(0, h - T - B)} fill={`url(#${id}t)`} />
+          <line x1={xp} x2={xp} y1={T - 2} y2={h - B + 2} stroke="rgba(255,255,255,.55)" />
+          <g clipPath={`url(#${id}a)`}>{body}</g>
+          <g clipPath={`url(#${id}b)`} opacity=".3">{body}</g>
+          <line x1={pts[at].x0 + 1} x2={pts[at].x1 - 1} y1={pts[at].y} y2={pts[at].y} stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
+          <circle cx={pts[at].x0} cy={pts[at].y} r="9" fill="rgba(160,196,255,.16)" />
+          <circle cx={pts[at].x0} cy={pts[at].y} r="3.2" fill="#fff" />
+        </>
+      ) : (
+        body
+      )}
     </svg>
   );
 }
@@ -274,7 +359,7 @@ function View({ ex, said, art, a, px, known, status, label, complete, playing, a
             <Dots px={px} known={known} instant />
           ) : (
             <>
-              <Roll art={art} song={a} at={playing ? at : -1} tall />
+              <Signal art={art} song={a} at={playing ? at : -1} live={!complete} tall />
               <span className="art-canvas art-mini art-score">
                 <Bars art={art} song={a} at={playing ? at : -1} />
               </span>
@@ -284,7 +369,7 @@ function View({ ex, said, art, a, px, known, status, label, complete, playing, a
         <div className="art-sheet" ref={sheet}>
           {a.draws && a.sings && (
             <div className="art-sheet-roll">
-              <Roll art={art} song={a} at={playing ? at : -1} />
+              <Signal art={art} song={a} at={playing ? at : -1} live={!complete} />
             </div>
           )}
           <p className="art-view-said">{said}</p>

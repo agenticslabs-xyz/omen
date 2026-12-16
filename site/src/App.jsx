@@ -763,7 +763,7 @@ function ModelCard({ cfg, model, art, params, lps }) {
     ['Alphabet', m ? `${m.V} characters` : ''],
     ['Precision', '8-bit integer'],
     ['Letters per transaction', String(lps)],
-    ...(a ? [['Picture', `${a.pic.size} by ${a.pic.size} pattern network`], ['Song', `Note GRU, ${a.song.H} hidden units`]] : []),
+    ...(a ? [['Image', `${a.pic.size} by ${a.pic.size} pattern network`], ['Audio', `Note GRU, ${a.song.H} hidden units`]] : []),
   ];
   const chainRows = [
     ['Runtime', 'Solana sBPF'],

@@ -101,7 +101,7 @@ varying vec3 vColor; varying float vAlpha;
 void main(){
   float d=length(gl_PointCoord-.5);
   float a=smoothstep(.5,.05,d);
-  gl_FragColor=vec4(vColor*a*vAlpha,1.);
+  vec3 o=vColor*a*vAlpha; gl_FragColor=vec4(o,max(o.r,max(o.g,o.b)));
 }`;
 
 const LINE_V = /* glsl */ `
@@ -119,7 +119,7 @@ void main(){
 
 const LINE_F = /* glsl */ `
 varying vec3 vColor; varying float vAlpha;
-void main(){ gl_FragColor=vec4(vColor*vAlpha,1.); }`;
+void main(){ vec3 o=vColor*vAlpha; gl_FragColor=vec4(o,max(o.r,max(o.g,o.b))); }`;
 
 const CORE_V = /* glsl */ `
 uniform float uTime, uThink, uPulse, uFlash, uSize, uIntro;
@@ -146,7 +146,7 @@ void main(){
   float beat=.5+.5*sin(uTime*(1.4+3.*uThink));
   float a=pow(max(0.,1.-d),2.6)*(.22+.35*uThink*beat+.5*uPulse+.6*uFlash)*uIntro*uIntro;
   vec3 c=mix(vec3(.45,.3,.95),vec3(.35,.85,1.),clamp(uFlash+.3*uThink,0.,1.));
-  gl_FragColor=vec4(c*a,1.);
+  vec3 o=c*a; gl_FragColor=vec4(o,max(o.r,max(o.g,o.b)));
 }`;
 
 function fibonacci(n, rand) {
@@ -207,16 +207,17 @@ export default function Orb({ className = '', fit }) {
       uRadius: { value: 1.75 },
       uSize: { value: (small ? 46 : 58) * renderer.getPixelRatio() },
     };
-    // Add light to the colour only. Leaving alpha at zero keeps the canvas see-through,
-    // so the page sky shows behind the glow instead of a dark square.
+    // Add light. Each fragment's alpha is its brightest channel, so the canvas holds proper premultiplied colour:
+    // dark parts stay see-through and the page shows behind them, and browsers composite it the same way over a
+    // blur layer as over the plain page. Light written with zero alpha is dropped by some graphics cards there.
     const additive = {
       transparent: true,
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendEquation: THREE.AddEquation,
-      blendSrc: THREE.SrcAlphaFactor,
+      blendSrc: THREE.OneFactor,
       blendDst: THREE.OneFactor,
-      blendSrcAlpha: THREE.ZeroFactor,
+      blendSrcAlpha: THREE.OneFactor,
       blendDstAlpha: THREE.OneFactor,
     };
 

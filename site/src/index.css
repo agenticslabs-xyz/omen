@@ -510,9 +510,13 @@ section[id] {
 .art-bars rect.on {
   filter: drop-shadow(0 0 4px rgba(120, 166, 255, 1));
 }
-.art-roll rect {
-  transition: opacity 0.15s linear;
-  animation: note-in 0.4s ease-out both;
+.art-signal-bar {
+  font: 500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  fill: rgba(255, 255, 255, 0.34);
+}
+.art-signal-cursor {
+  stroke: rgba(120, 166, 255, 0.5);
+  animation: breathe 1.6s ease-in-out infinite;
 }
 @keyframes note-in {
   from {
@@ -522,12 +526,6 @@ section[id] {
 .art-sheet-roll {
   height: 64px;
   margin-bottom: 14px;
-}
-.art-roll rect.on {
-  filter: drop-shadow(0 0 6px rgba(120, 166, 255, 1));
-}
-.art-roll .head {
-  fill: rgba(255, 255, 255, 0.14);
 }
 .art-view-row {
   display: flex;
@@ -645,7 +643,7 @@ section[id] {
 .art-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 8px;
   height: 22px;
   font-size: 12px;
@@ -653,13 +651,19 @@ section[id] {
   color: var(--text-3);
   white-space: nowrap;
 }
-/* The small row under the preview holds one button, as wide as the preview. The song's key is on its own screen. */
+/* The small row under the preview holds one button, sized to its label and centred under the preview.
+   The song's key is on its own screen. */
 .art-row .art-play {
-  flex: 1;
+  flex: none;
 }
+/* The label is centred by the box, not by line height, so it sits in the middle whatever the font's metrics. */
 .art-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 22px;
-  padding: 0 10px;
+  padding: 0 12px;
+  line-height: 1;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
