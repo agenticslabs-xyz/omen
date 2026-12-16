@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LuActivity, LuBlocks, LuBrainCircuit, LuCircleCheck, LuCircleX, LuCpu, LuDatabase, LuRadio, LuRoute, LuScale, LuScanSearch, LuMessageSquare } from 'react-icons/lu';
 import Orb, { orb } from './components/Orb.jsx';
-import { useConfig, useLive, useProgramFeed, explorer, ask, recomputeFromLogs, findEvidenceSig, loadModel } from './lib/chain.js';
+import { useConfig, useLive, useProgramFeed, explorer, ask, recomputeFromLogs, findEvidenceSig, loadModel, loadArt } from './lib/chain.js';
+import ArtPanel, { primeAudio } from './components/Art.jsx';
 import { site } from './site.js';
 import { replyAddress, b58decode, b58encode } from '../../web/omen.js';
 
-const SUGGESTIONS = ['What slot is it', 'Who are you', 'What time is it', 'How do you work', 'What epoch is it', 'Who made you'];
+// Drawing and singing have their own prompts, since only a question heard as a request to draw or sing makes art.
+const SUGGESTIONS = ['What slot is it', 'Who are you', 'Draw me something', 'Sing me a song', 'How do you work', 'What time is it'];
 const TX_LIMIT = 1_400_000;
 // The heaviest step measured on chain, shown until a live step arrives.
 const MEASURED_STEP_CU = 1_213_413;
@@ -18,12 +20,14 @@ export default function App() {
   const live = useLive(cfg);
   const feed = useProgramFeed(cfg);
   const [model, setModel] = useState(null);
+  const [art, setArt] = useState(null);
   const [last, setLast] = useState(null);
   const busyRef = useRef(false);
   const slotRef = useRef(null);
 
   useEffect(() => {
     if (cfg) loadModel(cfg).then(setModel).catch(() => {});
+    if (cfg) loadArt(cfg).then(setArt).catch(() => {});
   }, [cfg]);
 
   // Every transaction the program runs, from anyone, pulses the core. A live value read makes it flare.
@@ -58,10 +62,10 @@ export default function App() {
       <Top cfg={cfg} slot={live.slot} />
       <section className="hero" id="top">
         <Orb className="hero-orb" fit={slotRef} />
-        <Talk cfg={cfg} error={error} feed={feed} live={live} busyRef={busyRef} slotRef={slotRef} onDone={setLast} />
+        <Talk cfg={cfg} error={error} feed={feed} live={live} art={art} busyRef={busyRef} slotRef={slotRef} onDone={setLast} />
       </section>
       <Clm />
-      <Specs cfg={cfg} live={live} model={model} stepCu={stepCu} last={last} />
+      <Specs cfg={cfg} live={live} model={model} art={art} stepCu={stepCu} last={last} />
       <Footer />
     </div>
   );
@@ -119,9 +123,16 @@ function Top({ cfg, slot }) {
 
 // ---- asking ----
 
-const STAGE_TEXT = { sending: 'Sending your question', heard: 'Question received', writing: 'Writing the answer', done: 'Closing the reply' };
+const STAGE_TEXT = {
+  sending: 'Sending your question',
+  heard: 'Question received',
+  writing: 'Writing the answer',
+  drawing: 'Drawing from its mind',
+  singing: 'Singing from its mind',
+  done: 'Closing the reply',
+};
 
-function Talk({ cfg, error, feed, live, busyRef, slotRef, onDone }) {
+function Talk({ cfg, error, feed, live, art, busyRef, slotRef, onDone }) {
   const [q, setQ] = useState('');
   const [cur, setCur] = useState(null);
   const [done, setDone] = useState(null);
@@ -129,13 +140,14 @@ function Talk({ cfg, error, feed, live, busyRef, slotRef, onDone }) {
   const [err, setErr] = useState(null);
   const inputRef = useRef(null);
   const asking = useRef(false);
+  const app = useAppView();
 
   const show = useShow(cur ?? done, feed);
   const text = useMemo(() => mergeText(cur ?? done, show), [cur, done, show]);
 
   useEffect(() => {
     if (!cur) return;
-    orb.think(show.stage === 'writing' ? 2 : 1);
+    orb.think(show.stage === 'writing' || show.stage === 'drawing' || show.stage === 'singing' ? 2 : 1);
     if (cur.reply?.h) orb.state(cur.reply.h);
   }, [cur, show.stage]);
 
@@ -144,6 +156,9 @@ function Talk({ cfg, error, feed, live, busyRef, slotRef, onDone }) {
     // One question at a time. The ref closes the gap before the next render hides the form.
     if (!query || asking.current || !cfg) return;
     asking.current = true;
+    // The tap that asks also lets the page play a song later, if Omen is asked to sing.
+    primeAudio();
+    app.open();
     setQ('');
     setErr(null);
     setDone(null);
@@ -174,13 +189,22 @@ function Talk({ cfg, error, feed, live, busyRef, slotRef, onDone }) {
 
   const ex = cur ?? done;
   return (
-    <div className={`talk ${ex ? 'is-active' : ''}`}>
+    <div className={`talk ${ex ? 'is-active' : ''} ${app.on ? 'is-app' : ''}`}>
+      {/* On phones a question opens a focused view with only the sphere and the answer. */}
+      <div className="app-bar">
+        <span className="brand-name">Omen-1</span>
+        {!cur && (
+          <button type="button" className="app-close" onClick={app.close}>
+            Close
+          </button>
+        )}
+      </div>
       <div className="intro">
         <p className="kicker">Omen-1 by {site.creator.name}</p>
         <h1>
           <span>The first CLM</span> <span>on Solana</span>
         </h1>
-        <p className="lede">A language model that lives on Solana, with every answer computed and agreed on by its validators.</p>
+        <p className="lede">A living consensus language model on Solana that sings, draws and holds conversations, all computed on-chain.</p>
       </div>
 
       <div className="orb-slot" ref={slotRef} aria-hidden="true" />
@@ -189,7 +213,7 @@ function Talk({ cfg, error, feed, live, busyRef, slotRef, onDone }) {
 
       {/* Both regions keep their size from the first paint, so nothing moves when Omen answers. */}
       <div className="console">
-        <div className="screen">
+        <div className={`screen ${!ex && !(err || error) ? 'is-empty' : ''} ${ex?.reply?.art && art ? 'has-art' : ''}`}>
           {ex ? (
             <div className="answer" key={ex.startedAt}>
               <p className="asked">{ex.query}</p>
@@ -211,6 +235,7 @@ function Talk({ cfg, error, feed, live, busyRef, slotRef, onDone }) {
           ) : (
             <p className="screen-empty">Ask Omen a question and its answer will appear here.</p>
           )}
+          <ArtPanel art={art} ex={ex} show={show} live={!!cur} said={text.parts.map((x) => x.s).join('')} />
         </div>
         <div className="controls">
           <form
@@ -260,10 +285,45 @@ function Talk({ cfg, error, feed, live, busyRef, slotRef, onDone }) {
   );
 }
 
+// The focused view on phones. It opens with a question and leaves with Close or the back button.
+const PHONE = '(max-width: 1040px)';
+function useAppView() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const onPop = () => history.state?.omen !== 'app' && setOn(false);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) return void (first.current = false);
+    const root = document.documentElement;
+    root.classList.toggle('app-mode', on);
+    if (!on) root.classList.add('app-back');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      orb.fit();
+    });
+  }, [on]);
+  return {
+    on,
+    open() {
+      if (on || !window.matchMedia(PHONE).matches) return;
+      history.pushState({ omen: 'app' }, '');
+      setOn(true);
+    },
+    close() {
+      if (history.state?.omen === 'app') history.back();
+      else setOn(false);
+    },
+  };
+}
+
 // What the program has said about one reply so far, from the live log feed.
 function useShow(ex, feed) {
   return useMemo(() => {
-    const out = { stage: 'sending', txs: [], writes: [], lives: [], weighed: null, heard: null, chain: null, top: null };
+    const out = { stage: 'sending', txs: [], writes: [], lives: [], weighed: null, heard: null, chain: null, top: null, draw: new Map(), sung: 0, written: false };
     if (!ex || ex.index == null) return out;
     const mine = feed.txs.filter((t) => t.index === ex.index && !t.err).sort((a, b) => a.slot - b.slot || a.at - b.at);
     out.txs = mine;
@@ -277,11 +337,16 @@ function useShow(ex, feed) {
           if (!out.lastWrite || e.pos >= out.lastWrite.pos) out.lastWrite = e;
         }
         if (e.kind === 'live') out.lives.push(e);
+        if (e.kind === 'written') out.written = true;
+        if (e.kind === 'draw') out.draw.set(e.row, e.px);
+        if (e.kind === 'sing') out.sung = Math.max(out.sung, e.pos + 1);
       }
     }
     out.top = out.lastWrite?.top ?? null;
     if (out.heard) out.stage = 'heard';
     if (out.writes.length || ex.reply?.len) out.stage = 'writing';
+    if (out.written || out.draw.size || ex.reply?.phase === 3) out.stage = 'drawing';
+    if (out.sung || ex.reply?.phase === 4) out.stage = 'singing';
     if (ex.reply?.phase === 2 || ex.endedAt) out.stage = 'done';
     return out;
   }, [ex, feed.txs]);
@@ -491,7 +556,7 @@ function Clm() {
       id="clm"
       kicker="What is a CLM"
       title="A language model running on-chain"
-      intro="A Consensus Language Model runs on the blockchain itself, with its weights stored in an account and every answer computed by validators."
+      intro="A Consensus Language Model runs on the blockchain itself, with its weights stored in an account and every answer computed by validators, whether it is words, a picture or a melody."
     >
       <div className="points">
         {CLM_POINTS.map(({ icon: Icon, title, text }, i) => (
@@ -517,7 +582,7 @@ function paramsOf(m) {
   return { gru, router, starts, total: gru + router + starts };
 }
 
-function Specs({ cfg, live, model, stepCu, last }) {
+function Specs({ cfg, live, model, art, stepCu, last }) {
   const m = model?.model;
   const p = paramsOf(m);
   const lps = cfg?.lettersPerStep ?? 1;
@@ -552,7 +617,7 @@ function Specs({ cfg, live, model, stepCu, last }) {
       </div>
       <div className="lower">
         <Verify cfg={cfg} live={live} last={last} />
-        <ModelCard cfg={cfg} model={model} params={p} lps={lps} />
+        <ModelCard cfg={cfg} model={model} art={art} params={p} lps={lps} />
       </div>
     </Section>
   );
@@ -650,7 +715,9 @@ function Verify({ cfg, live, last }) {
       ? [
           [st.model.computedSha256 === st.model.sha256, 'Weights match the on-chain hash'],
           [st.topicMatch, 'Same topic chosen'],
-          [st.match, 'Same answer as on chain'],
+          [st.textMatch, 'Same answer as on chain'],
+          ...(st.art?.picture !== null && st.art ? [[st.art.picture, 'Same picture as on chain']] : []),
+          ...(st.art?.song !== null && st.art ? [[st.art.song, 'Same song as on chain']] : []),
         ]
       : [];
   return (
@@ -685,7 +752,8 @@ function Verify({ cfg, live, last }) {
   );
 }
 
-function ModelCard({ cfg, model, params, lps }) {
+function ModelCard({ cfg, model, art, params, lps }) {
+  const a = art?.art;
   const m = model?.model;
   const modelRows = [
     ['Name', params ? `Omen-1-${Math.round(params.total / 1000)}K-Q8` : 'Omen-1'],
@@ -695,6 +763,7 @@ function ModelCard({ cfg, model, params, lps }) {
     ['Alphabet', m ? `${m.V} characters` : ''],
     ['Precision', '8-bit integer'],
     ['Letters per transaction', String(lps)],
+    ...(a ? [['Picture', `${a.pic.size} by ${a.pic.size} pattern network`], ['Song', `Note GRU, ${a.song.H} hidden units`]] : []),
   ];
   const chainRows = [
     ['Runtime', 'Solana sBPF'],
@@ -702,6 +771,7 @@ function ModelCard({ cfg, model, params, lps }) {
     ['Program', cfg ? <Addr cfg={cfg} id={cfg.program} /> : ''],
     ['Weights account', cfg ? <Addr cfg={cfg} id={cfg.model} /> : ''],
     ['Mind account', cfg ? <Addr cfg={cfg} id={cfg.mind} /> : ''],
+    ...(cfg?.art ? [['Art account', <Addr cfg={cfg} id={cfg.art} />]] : []),
     // Two even lines instead of one that wraps unevenly.
     ['Weights SHA-256', model ? <span className="hash">{model.sha256.slice(0, 32)}<br />{model.sha256.slice(32)}</span> : ''],
   ];

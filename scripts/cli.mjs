@@ -7,7 +7,7 @@
 //   node scripts/cli.mjs run     --rpc URL --program ID --model ID --payer PUBKEY_OR_KEYPAIR [--prompt TEXT] [--n 100] [--seed 1] [--tau 205] [--per 2]
 //   node scripts/cli.mjs verify  --rpc URL --program ID --model ID --payer ... --vectors model/out/model.vectors.json
 //   node scripts/cli.mjs boot    --rpc URL --program ID --model ID --payer KEYPAIR
-//   node scripts/cli.mjs ask     --rpc URL --program ID --model ID --payer KEYPAIR [--parallel 6] QUESTION...
+//   node scripts/cli.mjs ask     --rpc URL --program ID --model ID --payer KEYPAIR [--art ID] [--parallel 6] QUESTION...
 //   node scripts/cli.mjs sweep   --rpc URL --program ID --payer KEYPAIR [--after 4500]
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -238,6 +238,8 @@ async function ask(o) {
   const modelPk = b58decode(o.model);
   const payer = loadKeypair(o.payer);
   const { m } = await fetchModel(rpc, o.model);
+  const artPk = o.art ? b58decode(o.art) : null;
+  const artModel = o.art ? omen.parseModelAccount((await rpc.getAccount(o.art)).data).art : null;
   const query = o._.join(" ") || o.q || "WHO ARE YOU";
   const parallel = Number(o.parallel || 6);
   const [mind] = await omen.mindAddress(program, modelPk);
@@ -248,18 +250,29 @@ async function ask(o) {
   const askSig = await send(rpc, payer, omen.withBudget(omen.askIx(program, mind, reply, rbump, modelPk, payer.pubkey, query), omen.ASK_UNITS));
   const per = Number(o.per || 1);
   console.log(`> ${query}\nreply #${before.asks} ${replyAddr}\nask ${askSig}`);
-  let seq = 0, txs = 1, failed = 0, units = [];
+  let seq = 0, txs = 1, failed = 0, units = [], stuck = 0, lastLeft = Infinity;
   for (;;) {
     const r = omen.parseReply((await rpc.getAccount(replyAddr)).data, m.H);
-    if (r.phase === 2) break;
-    const left = Math.ceil((omen.MAX_RAW - r.raw) / per);
-    const k = Math.min(parallel, left);
-    if (o.measure) {
-      const sim = await rpc.simulate(payer.pubkey, omen.withBudget(omen.stepIx(program, reply, modelPk, per, 65535)));
-      if (!sim.err) units.push(["write", sim.unitsConsumed]);
+    if (r.phase === omen.DONE) break;
+    const leftNow = omen.stepsLeft(r, per, artModel?.pic, artModel?.sng.steps);
+    stuck = leftNow < lastLeft ? 0 : stuck + 1;
+    lastLeft = leftNow;
+    if (stuck > 6) {
+      const sim = await rpc.simulate(payer.pubkey, omen.withBudget(omen.stepIx(program, reply, modelPk, per, 65534, artPk)));
+      throw new Error(`no progress in phase ${r.phase}: ${JSON.stringify(sim.err)} ${(sim.logs || []).slice(-3).join(" | ")}`);
     }
+    if (r.phase !== omen.WRITING && !artPk) throw new Error("this reply draws and sings: pass --art");
+    const left = omen.stepsLeft(r, per, artModel?.pic, artModel?.sng.steps);
+    // Drawing and singing go one transaction at a time here, so each one can be measured.
+    const k = r.phase === omen.WRITING ? Math.min(parallel, Math.ceil((omen.MAX_RAW - r.raw) / per)) : 1;
+    if (o.measure) {
+      const sim = await rpc.simulate(payer.pubkey, omen.withBudget(omen.stepIx(program, reply, modelPk, per, 65535, artPk)));
+      if (!sim.err) units.push([{ 1: "write", 3: "draw", 4: "sing" }[r.phase], sim.unitsConsumed]);
+      else console.log("\nsimulation failed", JSON.stringify(sim.err), (sim.logs || []).slice(-4).join(" | "));
+    }
+    void left;
     const res = await Promise.allSettled(Array.from({ length: k }, () =>
-      send(rpc, payer, omen.withBudget(omen.stepIx(program, reply, modelPk, per, seq++)))));
+      send(rpc, payer, omen.withBudget(omen.stepIx(program, reply, modelPk, per, seq++, artPk)))));
     txs += k;
     failed += res.filter((x) => x.status === "rejected").length;
     const now = omen.parseReply((await rpc.getAccount(replyAddr)).data, m.H);
@@ -288,8 +301,14 @@ async function ask(o) {
   console.log(`evidence text equals account text: ${ev.text === last.text}`);
   console.log(`matches local reference from logs alone: ${ref.text === ev.text}${ref.text === ev.text ? "" : "\nreference: " + ref.text}`);
   console.log(`mind took reply state: ${after.h.every((v, i) => v === last.h[i])}`);
+  if (ev.art) {
+    const chk = omen.checkArt(artModel, ref.h, ev.art);
+    console.log(`art account ${ev.art.account}, asked for ${[ev.art.draws && "picture", ev.art.sings && "song"].filter(Boolean).join(" and ")}`);
+    if (ev.art.sings) console.log(`song in ${artModel.sng.labels[ev.art.mode]} on ${ev.art.tonic}: ${ev.art.notes.map((c) => artModel.song.vocab[c]).join("")}`);
+    console.log(`picture matches reference: ${chk.picture}, song matches reference: ${chk.song}, art evidence checks out: ${chk.ok}`);
+  }
   if (o.logs) console.log(tx.meta.logMessages.join("\n"));
-  for (const kind of ["write"]) {
+  for (const kind of ["write", "draw", "sing"]) {
     const u = units.filter((x) => x[0] === kind).map((x) => x[1]);
     if (u.length) console.log(`step compute (${kind}): min ${Math.min(...u)} max ${Math.max(...u)} over ${u.length} samples`);
   }

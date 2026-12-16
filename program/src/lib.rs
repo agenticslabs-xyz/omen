@@ -9,7 +9,7 @@
 //!   [64..72] last slot  [72..72+H] hidden state (i8)
 //!
 //! Reply account, PDA ["reply", mind, index u64 LE]. One question and Omen's answer while it is being written.
-//!   [0..4] "RPLY"  [4] phase, 1 = writing, 2 = done  [5] 1 when the last character written was ">"
+//!   [0..4] "RPLY"  [4] phase, 1 = writing, 3 = drawing, 4 = singing, 2 = done  [5] 1 when the last character written was ">"
 //!   [8..40] mind  [40..48] index  [48..56] slot asked  [56..64] mind letters before this reply
 //!   [64..72] age in slots when asked  [72..76] rng u32  [76..78] question length  [78..80] characters sampled
 //!   [80..82] text length  [82..84] text max  [84..86] topic  [88..120] payer, who gets the rent back
@@ -17,7 +17,10 @@
 //!   [120..128] epoch  [128..136] slot index in the epoch  [136..144] slots in the epoch  [144..152] unix time
 //!   [152..160] most recent slot in the slot hashes sysvar  [160..192] its bank hash  [192..200] router lead
 //!   [200..200+H] hidden state  [200+H..200+2H] the mind state the reply started from
-//!   then the question (ASCII), then the reply text (ASCII)
+//!   then the question (ASCII), then the reply text (ASCII), then the art region (see ART_* below)
+//!
+//! Art account (created like the model account, ART1 blob, same authority as the weights): a picture network and a
+//! song GRU. After the text, Omen draws a picture and sings a phrase from the state its mind is now in.
 //!
 //! Ask routes the question to a topic and starts the writer from that topic's state mixed with the mind.
 //! The writer can write ">" and a code letter; the program puts the value it read at ask time in its place.
@@ -26,9 +29,11 @@
 //! and returns its rent to the payer. The transaction logs keep the evidence after the account is gone.
 #![allow(unexpected_cfgs)]
 
+pub mod art;
 pub mod gru;
 pub mod router;
 
+use art::{Art, NOTES_MAX, PIC_MAX, SONG_H_MAX};
 use gru::Model;
 use solana_program::{
     account_info::AccountInfo,
@@ -58,6 +63,25 @@ pub const MAX_QUERY: usize = 96;
 /// Most characters the writer may sample for one reply, and most bytes of text once live values are filled in.
 pub const MAX_RAW: usize = 220;
 pub const MAX_REPLY: usize = 240;
+
+/// The art region, after the text. Offsets from its start.
+pub const ART_KEY: usize = 0;
+pub const ART_PX: usize = 32;
+pub const ART_NOTES: usize = ART_PX + PIC_MAX * PIC_MAX;
+pub const ART_SONG_H: usize = ART_NOTES + NOTES_MAX;
+pub const ART_RNG: usize = ART_SONG_H + SONG_H_MAX;
+pub const ART_ROWS: usize = ART_RNG + 4;
+pub const ART_SUNG: usize = ART_ROWS + 1;
+pub const ART_MODE: usize = ART_ROWS + 2;
+pub const ART_TONIC: usize = ART_ROWS + 3;
+/// What the question asked for: WANT_DRAW, WANT_SING or both.
+pub const ART_WANT: usize = ART_ROWS + 4;
+pub const ART_REGION: usize = (ART_WANT + 1 + 7) & !7;
+pub const WANT_DRAW: u8 = 1;
+pub const WANT_SING: u8 = 2;
+/// Picture rows drawn and notes sung per step transaction.
+pub const DRAW_ROWS: usize = 8;
+pub const SING_NOTES: usize = 8;
 
 fn err(code: u32) -> ProgramError {
     ProgramError::Custom(code)
@@ -167,8 +191,13 @@ fn finalize_model(program_id: &Pubkey, accounts: &[AccountInfo]) -> Result<(), P
     authorised(&m, authority)?;
     let hash = {
         let blob = &m[HDR..];
-        let parsed = Model::parse(blob).ok_or(err(3))?;
-        msg!("model H={} V={} bytes={}", parsed.h, parsed.v, blob.len());
+        if blob.starts_with(b"ART1") {
+            let a = Art::parse(blob).ok_or(err(3))?;
+            msg!("art song H={} picture {}x{} bytes={}", a.song.model.h, a.pic.size, a.pic.size, blob.len());
+        } else {
+            let parsed = Model::parse(blob).ok_or(err(3))?;
+            msg!("model H={} V={} bytes={}", parsed.h, parsed.v, blob.len());
+        }
         hashv(&[blob]).to_bytes()
     };
     m[48..80].copy_from_slice(&hash);
@@ -306,10 +335,18 @@ fn ask(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), Pr
     if Pubkey::create_program_address(seeds, program_id)? != *reply.key {
         return Err(ProgramError::InvalidSeeds);
     }
-    create_pda(program_id, payer, reply, system, REPLY_HDR + 2 * hh + query.len() + MAX_REPLY, seeds)?;
-
     let mut z = vec![0i32; router.topics];
     let (topic, lead) = router.classify(&query, &mut z);
+    // Only a question the router hears as a request to draw, to sing or both gets an art region. Every other reply
+    // is text.
+    let want = match router.label(topic) {
+        "DRAW" => WANT_DRAW,
+        "SING" => WANT_SING,
+        "DRAW AND SING" => WANT_DRAW | WANT_SING,
+        _ => 0,
+    };
+    let art_len = if want != 0 { ART_REGION } else { 0 };
+    create_pda(program_id, payer, reply, system, REPLY_HDR + 2 * hh + query.len() + MAX_REPLY + art_len, seeds)?;
 
     let clock = Clock::get()?;
     let schedule = EpochSchedule::get()?;
@@ -371,6 +408,9 @@ fn ask(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), Pr
     r[REPLY_HDR..REPLY_HDR + hh].iter_mut().zip(h0.iter()).for_each(|(o, v)| *o = *v as u8);
     r[REPLY_HDR + hh..REPLY_HDR + 2 * hh].copy_from_slice(&s[MIND_HDR..MIND_HDR + hh]);
     r[REPLY_HDR + 2 * hh..REPLY_HDR + 2 * hh + query.len()].copy_from_slice(&query);
+    if want != 0 {
+        r[REPLY_HDR + 2 * hh + query.len() + MAX_REPLY + ART_WANT] = want;
+    }
 
     msg!("OMEN-1 ASK #{} SLOT {}: {}", index, clock.slot, core::str::from_utf8(&query).unwrap_or("?"));
     // The three strongest topics and their scores, then the one it heard.
@@ -509,8 +549,9 @@ fn live_name(code: u8) -> &'static str {
     }
 }
 
-/// 8: [reply (w), model] budget u8, then any bytes (ignored, they keep repeated steps unique).
-/// Samples up to `budget` characters of a reply. Anyone can send it.
+/// 8: [reply (w), model, art] budget u8, then any bytes (ignored, they keep repeated steps unique).
+/// Samples up to `budget` characters of a reply, then draws DRAW_ROWS picture rows or sings SING_NOTES notes per
+/// call once the text is done. The art account is needed from the drawing on. Anyone can send it.
 /// Only the reply is written, so different replies run in parallel.
 fn step(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), ProgramError> {
     let [reply, model, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
@@ -531,6 +572,9 @@ fn step(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), P
     }
     if r[4] == 2 {
         return Err(err(8)); // already done
+    }
+    if r[4] == 3 || r[4] == 4 {
+        return art_step(program_id, accounts, &md, &mut r, hh);
     }
     let index = u64_at(&r, 40);
     let qlen = u16_at(&r, 76) as usize;
@@ -607,6 +651,113 @@ fn step(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), P
     put16(&mut r, 78, raw as u16);
     put16(&mut r, 80, len as u16);
     if done {
+        if let Some(a0) = art_at(&r, hh) {
+            r[4] = if r[a0 + ART_WANT] & WANT_DRAW != 0 { 3 } else { 4 };
+            msg!("OMEN-1 #{} WRITTEN", index);
+        } else {
+            r[4] = 2;
+            msg!("OMEN-1 #{} DONE", index);
+        }
+    }
+    Ok(())
+}
+
+/// Start of the art region, if this reply has one. Replies opened before it existed do not.
+fn art_at(r: &[u8], hh: usize) -> Option<usize> {
+    let a0 = REPLY_HDR + 2 * hh + u16_at(r, 76) as usize + MAX_REPLY;
+    if r.len() >= a0 + ART_REGION { Some(a0) } else { None }
+}
+
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// Draws or sings the next part of a reply's art, from the state Omen's mind is in after the text.
+fn art_step(program_id: &Pubkey, accounts: &[AccountInfo], md: &[u8], r: &mut [u8], hh: usize) -> Result<(), ProgramError> {
+    let art_acc = accounts.get(2).ok_or(ProgramError::NotEnoughAccountKeys)?;
+    let ad = art_acc.try_borrow_data()?;
+    if art_acc.owner != program_id || ad.len() < HDR || &ad[0..4] != b"SOLM" || ad[4] != 1 {
+        return Err(err(14));
+    }
+    // Only art frozen by whoever froze the weights.
+    if ad[16..48] != md[16..48] {
+        return Err(err(15));
+    }
+    let art = Art::parse(&ad[HDR..]).ok_or(err(3))?;
+    if art.omen_h() != hh {
+        return Err(err(3));
+    }
+    let a0 = art_at(r, hh).ok_or(err(16))?;
+    // One art account per reply: the first call records it.
+    if r[a0 + ART_KEY..a0 + ART_KEY + 32].iter().all(|&b| b == 0) {
+        r[a0 + ART_KEY..a0 + ART_KEY + 32].copy_from_slice(art_acc.key.as_ref());
+    } else if &r[a0 + ART_KEY..a0 + ART_KEY + 32] != art_acc.key.as_ref() {
+        return Err(err(17));
+    }
+    let index = u64_at(r, 40);
+    let h: Vec<i8> = r[REPLY_HDR..REPLY_HDR + hh].iter().map(|&b| b as i8).collect();
+    if r[4] == 3 {
+        let size = art.pic.size;
+        let from = r[a0 + ART_ROWS] as usize;
+        let to = (from + DRAW_ROWS).min(size);
+        art.pic.draw_rows(&h, from, to, &mut r[a0 + ART_PX..a0 + ART_PX + size * size]);
+        let mut line = String::with_capacity(24 + 2 * size);
+        for row in from..to {
+            line.clear();
+            line.push_str("OMEN-1 #");
+            line.push_str(&index.to_string());
+            line.push_str(" DRAW R");
+            line.push_str(&row.to_string());
+            line.push(' ');
+            for &p in &r[a0 + ART_PX + row * size..a0 + ART_PX + (row + 1) * size] {
+                line.push(HEX[(p >> 4) as usize] as char);
+                line.push(HEX[(p & 15) as usize] as char);
+            }
+            msg!("{}", line);
+        }
+        r[a0 + ART_ROWS] = to as u8;
+        if to == size {
+            if r[a0 + ART_WANT] & WANT_SING != 0 {
+                r[4] = 4;
+            } else {
+                r[4] = 2;
+                msg!("OMEN-1 #{} DONE", index);
+            }
+        }
+        return Ok(());
+    }
+
+    let song = &art.song;
+    let m = &song.model;
+    let hs = m.h;
+    let mut n = r[a0 + ART_SUNG] as usize;
+    let mut sh = vec![0i8; hs];
+    let mut rng;
+    if n == 0 {
+        let (cls, seed, tonic) = song.start(&h, &mut sh);
+        rng = seed;
+        r[a0 + ART_MODE] = cls as u8;
+        r[a0 + ART_TONIC] = tonic;
+        msg!("OMEN-1 #{} SINGS {} ON {}", index, song.label(cls), tonic);
+    } else {
+        sh.iter_mut().zip(&r[a0 + ART_SONG_H..a0 + ART_SONG_H + hs]).for_each(|(o, &v)| *o = v as i8);
+        rng = u32_at(r, a0 + ART_RNG);
+    }
+    let mut hu = vec![0u8; hs];
+    let mut hn = vec![0i8; hs];
+    let mut logits = vec![0i64; m.v];
+    let hold = song.hold();
+    let end = (n + SING_NOTES).min(song.steps);
+    while n < end {
+        let (c, nr) = m.sample(&sh, &mut hu, &mut logits, m.tau_default, rng, if n == 0 { hold } else { usize::MAX });
+        rng = nr;
+        m.step(c, &mut sh, &mut hu, &mut hn);
+        r[a0 + ART_NOTES + n] = c as u8;
+        msg!("OMEN-1 #{} SING N{} {}", index, n, m.vocab[c] as char);
+        n += 1;
+    }
+    r[a0 + ART_SONG_H..a0 + ART_SONG_H + hs].iter_mut().zip(sh.iter()).for_each(|(o, v)| *o = *v as u8);
+    r[a0 + ART_RNG..a0 + ART_RNG + 4].copy_from_slice(&rng.to_le_bytes());
+    r[a0 + ART_SUNG] = n as u8;
+    if n == song.steps {
         r[4] = 2;
         msg!("OMEN-1 #{} DONE", index);
     }
@@ -648,7 +799,21 @@ fn absorb(program_id: &Pubkey, accounts: &[AccountInfo]) -> Result<(), ProgramEr
         // Everything needed to recompute this reply: the header from the index on (slot, counters, topic and what
         // the chain said at ask time), the mind state it started from, the question and the text.
         // The rng seed comes from the slot and index.
-        sol_log_data(&[b"OMEN-2 EVIDENCE", &r[40..REPLY_HDR], &r[REPLY_HDR + hh..REPLY_HDR + 2 * hh], &r[q0..text0], &r[text0..text0 + len]]);
+        match art_at(&r, hh) {
+            // With art: also the art account, the picture, the notes, the mode, the key and what was asked for.
+            Some(a0) => sol_log_data(&[
+                b"OMEN-3 EVIDENCE",
+                &r[40..REPLY_HDR],
+                &r[REPLY_HDR + hh..REPLY_HDR + 2 * hh],
+                &r[q0..text0],
+                &r[text0..text0 + len],
+                &r[a0 + ART_KEY..a0 + ART_KEY + 32],
+                &r[a0 + ART_PX..a0 + ART_PX + PIC_MAX * PIC_MAX],
+                &r[a0 + ART_NOTES..a0 + ART_NOTES + r[a0 + ART_SUNG] as usize],
+                &r[a0 + ART_MODE..a0 + ART_WANT + 1],
+            ]),
+            None => sol_log_data(&[b"OMEN-2 EVIDENCE", &r[40..REPLY_HDR], &r[REPLY_HDR + hh..REPLY_HDR + 2 * hh], &r[q0..text0], &r[text0..text0 + len]]),
+        }
     }
     close(reply, refund)
 }

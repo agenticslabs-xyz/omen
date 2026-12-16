@@ -69,6 +69,21 @@ export function loadModel(cfg) {
   return modelPromise;
 }
 
+// Omen's art account, the picture network and the song head. Null when the relayer names none.
+const artPromises = new Map();
+export function loadArt(cfg, address = cfg.art) {
+  if (!address) return Promise.resolve(null);
+  if (!artPromises.has(address)) {
+    artPromises.set(address, new Rpc(cfg.rpc).getAccount(address).then(async (acc) => {
+      const parsed = omen.parseModelAccount(acc.data);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', parsed.blob));
+      const hex = [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+      return { ...parsed, address, computedSha256: hex, bytes: acc.data.length };
+    }));
+  }
+  return artPromises.get(address);
+}
+
 // ---- live program feed ----
 
 // Websocket URL for the RPC the site reads from. The relayer can name one; otherwise it is derived.
@@ -172,7 +187,7 @@ export async function ask(cfg, q, onUpdate) {
     if (acc) {
       reply = omen.parseReply(acc.data, H);
       finished ||= reply.phase === 2;
-      const key = `${reply.raw}/${reply.len}/${reply.phase}`;
+      const key = `${reply.raw}/${reply.len}/${reply.phase}/${reply.art?.rows}/${reply.art?.sung}`;
       if (key !== last) {
         last = key;
         update();
@@ -226,9 +241,17 @@ export async function recomputeFromLogs(cfg, sigs) {
     const closed = events.find((e) => e.kind === 'closed');
     const query = String.fromCharCode(...ev.query);
     const topicMatch = ref.topic === ev.topic;
+    // The picture and song are rebuilt from the same final state, with the art account the evidence names.
+    let art = null;
+    if (ev.art) {
+      const a = await loadArt(cfg, ev.art.account);
+      // Only what the question asked for is checked against the reference. The rest must be empty.
+      art = { account: a, ...omen.checkArt(a.art, ref.h, ev.art) };
+    }
+    const textMatch = topicMatch && ref.text === ev.text;
     return {
-      sig, model, ev, query, refText: ref.text, topic: model.model.router.labels[ref.topic], topicMatch,
-      match: topicMatch && ref.text === ev.text, rentReturned: closed?.lamports ?? null, slot: tx.slot,
+      sig, model, ev, query, refText: ref.text, topic: model.model.router.labels[ref.topic], topicMatch, textMatch, art,
+      match: textMatch && (!art || art.ok), rentReturned: closed?.lamports ?? null, slot: tx.slot,
     };
   }
   throw new Error('No evidence transaction found for that reply.');

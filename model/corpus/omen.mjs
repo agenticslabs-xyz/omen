@@ -540,8 +540,49 @@ topic(
     "ASK ME ABOUT SOLANA, ABOUT HOW I RUN, OR ABOUT WHAT I AM. I ANSWER ONE LETTER AT A TIME AND EVERY LETTER GOES ON CHAIN.",
     "TYPE A QUESTION. ONE TRANSACTION HEARS IT AND MORE TRANSACTIONS WRITE THE ANSWER. YOU CAN OPEN EVERY ONE IN THE EXPLORER.",
     "ASK ME WHAT SLOT IT IS, WHAT EPOCH WE ARE IN OR WHAT THE CHAIN'S CLOCK SAYS. I READ THOSE LIVE.",
+    "ASK ME TO DRAW OR TO SING. I MAKE A PICTURE OR A TUNE FROM MY STATE, AND VALIDATORS COMPUTE IT ON CHAIN.",
   ],
   2,
+);
+
+// ---------- drawing and singing ----------
+// These topics are the only ones that make the program draw or sing after the text. It reads the topic's label,
+// so the labels DRAW, SING and DRAW AND SING must not change.
+// Things people might ask for. Omen cannot draw a cat, but asking for one is still a request to draw, and the
+// answers say what it draws instead.
+const ART_THINGS = ["a cat", "a dog", "the moon", "a tree", "a house", "a face", "a flower", "the sea", "a star", "yourself", "solana", "a bird", "a mountain", "the sun", "a dragon", "a horse", "a car", "a robot", "a city", "the sky", "a heart", "a fish", "an owl", "a castle", "a ghost", "a rainbow", "the ocean", "a forest", "a portrait", "a landscape", "a self portrait", "my face", "the blockchain", "a validator", "your mind", "your feelings", "your dreams", "anything", "whatever you want", "something cool", "something pretty", "something weird", "something abstract", "something for me", "a pattern", "a spiral", "a circle", "the chain", "bitcoin", "a sunset", "the stars", "a wave", "a storm", "a monster"];
+const DRAW_ASK = ["draw me something", "draw something", "draw", "draw a picture", "draw me a picture", "can you draw", "do you draw", "paint me something", "paint me a picture", "paint something", "paint", "make me a picture", "make a picture", "make art", "make some art", "make me some art", "show me a picture", "what does your mind look like", "draw your mind", "draw your state", "draw what you see", "draw what you feel", "sketch something", "sketch me something", "sketch", "make an image", "create art", "create a picture", "show me some art", "draw for me", "picture please", "can you paint", "can you make art", "draw me", "give me a drawing", "make a drawing", "do a drawing", "can you make me a drawing", "i want a picture", "i want a drawing", "i want to see a picture", "can i see a drawing", "generate an image", "generate a picture", "generate art", "create an image", "make me an image", "render something", "render an image", "illustrate something", "doodle", "doodle something", "make a doodle", "pic", "pic pls", "send a pic", "send me a picture", "visualize your mind", "visualise your state", "art", "art please", "an image please", "picture", "image", "drawing", "draw anything", "draw whatever", "draw what you want", "surprise me with a picture", "what would you draw", "make a portrait", "self portrait", "paint your feelings", "make pixel art", "pixel art", "draw in pixels", "colour something", "color something", "picture of your mind", "image of your state", "show me your mind", "can you show me a picture", "are you an artist", "can you do art", "do some art", "make a painting", "paint a painting", "can you generate images", "draw a pic", "show me what you can draw"];
+const SING_ASK = ["sing me a song", "sing", "sing something", "sing for me", "sing to me", "can you sing", "do you sing", "sing a song", "make a song", "write a song", "make music", "make some music", "make me some music", "play me a song", "play a song", "play music", "play me something", "hum a tune", "hum something", "hum for me", "hum", "give me a melody", "make a melody", "make me a tune", "compose something", "compose a tune", "compose a song", "what do you sound like", "sing your mind", "sing your state", "song please", "can you make music", "give me a tune", "a song please", "sing me something", "can you hum", "make me a beat", "make a beat", "drop a beat", "play something", "play me a melody", "can you make me a song", "i want a song", "i want to hear something", "i want to hear a song", "let me hear you", "let me hear something", "play a tune", "play something for me", "make a tune", "make some noise", "make a sound", "generate music", "generate a song", "generate a melody", "compose music", "write music", "write me a melody", "write me a song", "music please", "music", "song", "tune", "melody", "beat", "a melody please", "sing anything", "sing whatever", "surprise me with a song", "what would you sing", "can i hear a song", "whistle", "whistle a tune", "serenade me", "lullaby", "sing a lullaby", "sing me a lullaby", "rap", "rap for me", "freestyle", "make a jingle", "jingle", "can you play music", "do you make music", "what does your mind sound like", "what does your state sound like", "sing your feelings", "hum me a tune", "are you a singer", "are you musical", "can you write songs", "play a melody", "give me a song", "spit a verse", "sing a little", "a tune please", "compose a piece", "compose a piece of music", "write a piece of music", "make a piece of music", "play a piece"];
+topic(
+  [...DRAW_ASK, ...ART_THINGS.flatMap((t) => [`draw ${t}`, `draw me ${t}`, `paint ${t}`, `can you draw ${t}`, `make a picture of ${t}`, `sketch ${t}`])],
+  [
+    "I DRAW FROM MY STATE. EVERY DOT IS A NUMBER FROM MY MIND, PASSED THROUGH A FROZEN NETWORK ON CHAIN.",
+    "HERE IS MY MIND AFTER HEARING YOU, 32 BY 32 DOTS. VALIDATORS DRAW EIGHT ROWS IN EACH TRANSACTION.",
+    "A PICTURE OF MY STATE IN SLOT >S. EVERY ANSWER I GIVE MOVES THAT STATE, SO THE NEXT ONE WILL LOOK DIFFERENT.",
+    "I CANNOT SEE THE WORLD, SO I DRAW WHAT I HOLD. THESE DOTS COME FROM MY STATE AFTER YOUR QUESTION.",
+  ],
+  1,
+);
+topic(
+  [...SING_ASK, ...ART_THINGS.flatMap((t) => [`sing about ${t}`, `sing me a song about ${t}`, `write a song about ${t}`, `make a song about ${t}`])],
+  [
+    "I SING FROM MY STATE. IT PICKS THE KEY AND THE MODE, THEN VALIDATORS SING EIGHT NOTES IN EACH TRANSACTION.",
+    "A TUNE FROM MY MIND IN SLOT >S. I LEARNED MELODY FROM OLD IRISH DANCE TUNES.",
+    "EIGHT BARS IN 64 STEPS, SUNG ON CHAIN FROM MY STATE AFTER YOUR QUESTION.",
+    "VALIDATORS TURN MY STATE INTO NOTES, AND YOUR BROWSER PLAYS THEM.",
+  ],
+  1,
+);
+const DRAWS = ["draw", "paint", "sketch", "make a picture", "make art", "draw something"];
+const SINGS = ["sing", "hum", "make a song", "play a tune", "make music", "sing something"];
+topic(
+  ["draw and sing", "sing and draw", "draw me something and sing me a song", "a picture and a song", "a song and a picture", "art and music", "music and art", "picture and tune", "both please", "draw and sing for me", "can you draw and sing", "show me and sing to me", "draw then sing", "sing then draw", ...DRAWS.flatMap((d) => SINGS.flatMap((g) => [`${d} and ${g}`, `${g} and ${d}`]))],
+  [
+    "I DRAW FIRST AND THEN I SING, BOTH FROM MY STATE AFTER YOUR QUESTION.",
+    "A PICTURE AND A TUNE FROM MY MIND IN SLOT >S. EACH TRANSACTION DRAWS EIGHT ROWS OR SINGS EIGHT NOTES.",
+    "32 BY 32 DOTS, THEN EIGHT BARS OF MELODY. VALIDATORS COMPUTE ALL OF IT ON CHAIN.",
+  ],
+  1,
 );
 
 // ---------- greetings and talk ----------
@@ -725,7 +766,7 @@ const UNKNOWN_A = [
 ];
 const NOUNS = ["bitcoin", "ethereum", "chatgpt", "claude", "gemini", "openai", "google", "apple", "a phone app", "a website", "a celebrity", "a politician", "the government", "a spoon", "pizza", "the moon", "a horse", "mount everest", "france", "the ocean", "my cat", "a car", "the weather", "football", "the stock market", "quantum physics", "a banana", "the president", "a guitar", "coffee", "the internet", "a rainbow", "tiktok", "a dinosaur", "chess", "a tree", "gold", "the beach", "a volcano", "shoes", "tea", "rice", "a bicycle", "winter", "the sun", "mars", "a fridge", "paris", "japan", "a hamburger", "netflix", "a dog", "basketball", "the olympics", "a laptop", "an iphone", "bread", "cheese", "a castle", "a pirate", "the alphabet", "sushi", "a pencil", "a submarine", "the pyramids", "electricity", "water", "fire", "a bee", "a whale", "a movie", "a book", "the roman empire", "taxes", "my job", "my girlfriend", "my boyfriend", "the gym", "cooking", "golf", "a pancake", "the bible", "dancing", "london", "new zealand", "australia", "a phone", "a printer", "photosynthesis", "the eiffel tower", "a cow", "the queen", "a sandwich", "yoga", "the war", "elections", "a tiger", "the rain", "my mum", "my dad", "a rocket", "the titanic", "a snake", "ice cream", "a cake", "a song", "the news", "a lemon", "an egg", "a toaster", "a frog", "a mountain", "a hat", "a penguin", "a lion", "an elephant", "a spider", "a shark", "a parrot", "a carrot", "an apple", "chocolate", "a burrito", "noodles", "soup", "wine", "beer", "milk", "a train", "a plane", "a boat", "a helicopter", "a motorbike", "a bridge", "a library", "a hospital", "a school", "a university", "a museum", "an airport", "the sahara", "the arctic", "antarctica", "the nile", "brazil", "india", "china", "mexico", "spain", "italy", "egypt", "berlin", "tokyo", "sydney", "rome", "the himalayas", "the alps", "a desert", "a jungle", "a lake", "a river", "a storm", "snow", "lightning", "an earthquake", "a tornado", "the stars", "jupiter", "saturn", "a black hole", "a comet", "biology", "chemistry", "algebra", "poetry", "painting", "a piano", "a violin", "drums", "rock music", "opera", "a cinema", "a novel", "a newspaper", "a magazine", "a podcast", "a video game", "minecraft", "soccer", "tennis", "rugby", "cricket", "swimming", "running", "skiing", "surfing", "a marathon", "a wedding", "a birthday", "christmas", "halloween", "a holiday", "a vacation", "a hotel", "a restaurant", "a supermarket", "a bank loan", "a mortgage", "insurance", "a lawyer", "a doctor", "a dentist", "a teacher", "a farmer", "a chef", "a pilot", "a nurse", "a plumber", "medicine", "vitamins", "sleep apnea", "a cold", "the flu", "a headache", "my back pain", "a diet", "a recipe", "my garden", "a lawn mower", "a vacuum cleaner", "a washing machine", "a kettle", "a lamp", "a sofa", "a bed", "a door", "a window", "a clock", "a calendar", "glasses", "a watch", "a ring", "a necklace", "perfume", "shampoo", "a haircut", "a tattoo"];
 const UNKNOWN_TEMPLATES = ["what is {n} made of", "can you explain {n}", "what do you know about {n}", "is {n} real", "how old is {n}", "how much is {n}", "where can i find {n}", "should i get {n}", "who owns {n}", "what is {n}", "tell me about {n}", "do you like {n}", "explain {n}", "how big is {n}", "what do you think of {n}", "{n}?", "{n}", "how does {n} work", "is {n} good", "where is {n}", "who invented {n}", "how do i make {n}", "why is {n} like that", "what color is {n}"];
-const JUNK = ["asdf", "asdfgh", "lol", "ok", "k", "test", "testing", "1234", "hmm", "...", "qwerty", "aaaa", "xd", "lmao", "no", "yes", "maybe", "idk", "what is 2+2", "do my taxes", "fix my car", "play music", "recipe for pancakes", "who won the game", "translate this", "what's the weather", "who is the president"];
+const JUNK = ["asdf", "asdfgh", "lol", "ok", "k", "test", "testing", "1234", "hmm", "...", "qwerty", "aaaa", "xd", "lmao", "no", "yes", "maybe", "idk", "what is 2+2", "do my taxes", "fix my car", "recipe for pancakes", "who won the game", "translate this", "what's the weather", "who is the president"];
 const unknownQs = [];
 for (const t of UNKNOWN_TEMPLATES) for (const n of NOUNS) unknownQs.push(t.replace("{n}", n));
 // Everyday questions shaped like the ones people ask search engines, so "how many", "why" and "how do i" questions
@@ -750,6 +791,17 @@ const GENERAL = [
   "what is a prime number", "what is the biggest number", "how far away is the moon", "how deep is the ocean", "how hot is the sun",
   "what is a good movie to watch", "recommend me a song", "who is the richest person", "what is the best phone", "what should i eat today",
   "what is the longest river", "who wrote the odyssey", "what does dna stand for", "how do magnets work", "what is a black hole made of",
+  // Questions about drawing and music in the world. These are not requests for Omen to draw or sing.
+  ...["a cat", "a face", "a horse", "hands", "a tree", "people", "anime", "a car", "eyes", "a rose"].flatMap((x) => [`how do i draw ${x}`, `how to draw ${x}`, `is it hard to draw ${x}`]),
+  ...["thriller", "bohemian rhapsody", "yesterday", "hello", "imagine", "let it be", "halo", "shape of you"].flatMap((x) => [`who sings ${x}`, `who wrote ${x}`, `what album is ${x} on`]),
+  ...["the starry night", "the scream", "guernica", "the last supper", "water lilies"].flatMap((x) => [`who painted ${x}`, `where is ${x}`, `when was ${x} painted`]),
+  ...["the sea", "solana", "my cat", "love", "winter", "a robot", "the moon", "coffee"].flatMap((x) => [`write a poem about ${x}`, `tell me a story about ${x}`, `tell me a joke about ${x}`, `write an essay on ${x}`, `write a limerick about ${x}`, `make up a riddle about ${x}`]),
+  "write me a story", "write a short story", "tell me something funny", "make me laugh", "write a speech for me", "write a cover letter", "write a tweet", "make a meme", "write a rap verse about bitcoin lyrics only", "draw a straight line in excel", "how do i draw a graph", "draw cards",
+  // Things to generate that are not pictures or songs, the other meanings of "draw", and singing lessons.
+  ...["a password", "a username", "a private key", "a seed phrase", "a list", "a report", "a name for my dog", "a business plan", "an invoice", "a qr code", "a random number", "an email"].flatMap((x) => [`generate ${x}`, `create ${x}`, `can you generate ${x}`]),
+  "draw a line under it", "draw attention to this", "draw the curtains", "draw blood", "draw a salary", "it ended in a draw", "draw a card", "draw straws", "draw up a contract", "draw a gun", "draw closer", "draw a bath", "how do i draw a chart in excel",
+  ...["in tune", "higher", "louder", "in a choir", "with vibrato", "without straining", "on pitch", "like a pro"].flatMap((x) => [`how do i sing ${x}`, `how to sing ${x}`, `tips to sing ${x}`]),
+  "is drawing hard", "how do artists paint", "how do i learn to draw", "how do i get better at drawing", "what pencils are best for drawing", "how do i sing better", "how do i learn to sing", "is singing hard", "who is the best singer", "who is the best painter", "what is the best painting", "what is the most famous song", "what song is this", "what is music theory", "how do i play guitar", "how do i read sheet music", "what is a chord", "what is an octave", "who is the most famous artist", "what is modern art", "what is impressionism", "what paint should i use", "how do i mix colours", "what is the best drawing app", "what is a good song for a wedding", "how many notes are in a scale", "how do i write lyrics", "what is jazz", "what is hip hop", "who invented music",
 ];
 // Never train on a held-out question.
 const HELD = new Set(["heldout", "heldout2", "heldout3", "heldout4"].flatMap((s) => {
@@ -820,7 +872,7 @@ const target = Number(process.env.EXAMPLES || 60000);
 const UNKNOWN_SHARE = 0.25;
 // Topic order is the router's class order. Things outside the chain come last.
 // Labels are what the program logs as the topic it heard. At most 32 characters.
-const LABELS = { "how many questions have you answered": "HOW MANY QUESTIONS", "?": "WHAT", "what happens if solana goes down": "WHAT IF SOLANA GOES DOWN", "how does solana run transactions in parallel": "PARALLEL EXECUTION" };
+const LABELS = { "draw me something": "DRAW", "sing me a song": "SING", "draw and sing": "DRAW AND SING", "how many questions have you answered": "HOW MANY QUESTIONS", "?": "WHAT", "what happens if solana goes down": "WHAT IF SOLANA GOES DOWN", "how does solana run transactions in parallel": "PARALLEL EXECUTION" };
 const TOPICS = T.map((t) => ({ key: t.q[0], label: LABELS[t.q[0]] || t.q[0].toUpperCase().replace(/[^A-Z0-9 ']/g, "").trim(), a: t.a }));
 TOPICS.push({ key: "UNKNOWN", label: UNKNOWN_LABEL, a: UNKNOWN_A });
 const tidx = new Map(TOPICS.map((t, i) => [t.key, i]));

@@ -4,6 +4,7 @@
 import { b58decode, b58encode, concat, setComputeLimit, SYSTEM_PROGRAM, u16le } from "./sol.js";
 import * as gru from "./gru.js";
 import { classify } from "./router.js";
+import * as art from "./art.js";
 
 export const HDR = 80;
 export const MIND_HDR = 72;
@@ -11,6 +12,22 @@ export const REPLY_HDR = 200;
 export const MAX_QUERY = 96;
 export const MAX_RAW = 220;
 export const MAX_REPLY = 240;
+// The art region after the text, as program/src/lib.rs lays it out. Offsets from its start.
+export const PIC_MAX = 32, NOTES_MAX = 64, SONG_H_MAX = 64;
+export const ART = { key: 0, px: 32, notes: 32 + PIC_MAX * PIC_MAX };
+ART.songH = ART.notes + NOTES_MAX;
+ART.rng = ART.songH + SONG_H_MAX;
+ART.rows = ART.rng + 4;
+ART.sung = ART.rows + 1;
+ART.mode = ART.rows + 2;
+ART.tonic = ART.rows + 3;
+ART.want = ART.rows + 4;
+ART.size = (ART.want + 1 + 7) & ~7;
+// What a question asked for, set by the program when the router hears DRAW or SING.
+export const WANT_DRAW = 1, WANT_SING = 2;
+export const DRAW_ROWS = 8, SING_NOTES = 8;
+// Phases of a reply.
+export const WRITING = 1, DONE = 2, DRAWING = 3, SINGING = 4;
 export const SLOT_HASHES = b58decode("SysvarS1otHashes111111111111111111111111111");
 
 const u64le = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); return b; };
@@ -74,8 +91,11 @@ export function askIx(program, mind, reply, replyBump, model, payer, query) {
 }
 
 // seq keeps otherwise identical step transactions distinct, so several can be in flight at once.
-export function stepIx(program, reply, model, budget, seq) {
-  return { programId: program, keys: [meta(reply, false, true), meta(model, false, false)], data: concat(Uint8Array.of(8, budget), u16le(seq & 0xffff)) };
+// The art account is needed once the text is done, for drawing and singing.
+export function stepIx(program, reply, model, budget, seq, artAccount) {
+  const keys = [meta(reply, false, true), meta(model, false, false)];
+  if (artAccount) keys.push(meta(artAccount, false, false));
+  return { programId: program, keys, data: concat(Uint8Array.of(8, budget), u16le(seq & 0xffff)) };
 }
 
 // Absorb also closes the reply and returns its rent to refund, which must be the payer the reply recorded.
@@ -102,7 +122,9 @@ export function parseModelAccount(data) {
     authority: b58encode(data.subarray(16, 48)),
     sha256: [...data.subarray(48, 80)].map((b) => b.toString(16).padStart(2, "0")).join(""),
     blob,
-    model: gru.parseModel(blob),
+    // An art account holds the picture network and the song GRU instead of the writer.
+    model: String.fromCharCode(...blob.subarray(0, 4)) === "ART1" ? null : gru.parseModel(blob),
+    art: String.fromCharCode(...blob.subarray(0, 4)) === "ART1" ? art.parseArt(blob) : null,
   };
 }
 
@@ -145,7 +167,32 @@ export function parseReply(data, H) {
     startH: Int8Array.from(data.subarray(REPLY_HDR + H, REPLY_HDR + 2 * H)),
     query: data.slice(q0, q0 + r.qlen),
     text: String.fromCharCode(...data.subarray(q0 + r.qlen, q0 + r.qlen + r.len)),
+    art: parseArtRegion(data, q0 + r.qlen + MAX_REPLY),
   };
+}
+
+// The picture and song so far, or null for a reply that asked for neither.
+function parseArtRegion(data, a0) {
+  if (data.length < a0 + ART.size) return null;
+  const rows = data[a0 + ART.rows], sung = data[a0 + ART.sung];
+  return {
+    account: data.subarray(a0, a0 + 32).some((b) => b) ? b58encode(data.subarray(a0, a0 + 32)) : null,
+    px: data.slice(a0 + ART.px, a0 + ART.px + PIC_MAX * PIC_MAX),
+    rows, sung,
+    notes: Array.from(data.subarray(a0 + ART.notes, a0 + ART.notes + sung)),
+    mode: data[a0 + ART.mode], tonic: data[a0 + ART.tonic],
+    want: data[a0 + ART.want], draws: !!(data[a0 + ART.want] & WANT_DRAW), sings: !!(data[a0 + ART.want] & WANT_SING),
+  };
+}
+
+// Step transactions still needed to finish a reply: letters, then picture rows, then notes.
+export function stepsLeft(r, per, pic = { size: PIC_MAX }, steps = NOTES_MAX) {
+  const draw = (rows) => (r.art?.draws ? Math.ceil((pic.size - rows) / DRAW_ROWS) : 0);
+  const sing = (n) => (r.art?.sings ? Math.ceil((steps - n) / SING_NOTES) : 0);
+  if (r.phase === WRITING) return Math.ceil((MAX_RAW - r.raw) / per) + draw(0) + sing(0);
+  if (r.phase === DRAWING) return draw(r.art.rows) + sing(0);
+  if (r.phase === SINGING) return sing(r.art.sung);
+  return 0;
 }
 
 // ---- live values ----
@@ -204,8 +251,15 @@ export function parseEvidence(logs) {
   for (const line of logs || []) {
     if (!line.startsWith("Program data: ")) continue;
     const f = line.slice(14).split(" ").map(b64);
-    if (f.length < 5 || new TextDecoder().decode(f[0]) !== "OMEN-2 EVIDENCE") continue;
-    return { ...record(f[1], 0), startH: Int8Array.from(f[2]), query: f[3], text: String.fromCharCode(...f[4]) };
+    const tag = f.length >= 5 ? new TextDecoder().decode(f[0]) : "";
+    if (tag !== "OMEN-2 EVIDENCE" && tag !== "OMEN-3 EVIDENCE") continue;
+    const ev = { ...record(f[1], 0), startH: Int8Array.from(f[2]), query: f[3], text: String.fromCharCode(...f[4]), art: null };
+    // From OMEN-3 on: the art account, the picture, the notes, the mode, the key and what was asked for.
+    if (tag === "OMEN-3 EVIDENCE" && f.length >= 9) {
+      const want = f[8][2];
+      ev.art = { account: b58encode(f[5]), px: f[6], notes: Array.from(f[7]), mode: f[8][0], tonic: f[8][1], want, draws: !!(want & WANT_DRAW), sings: !!(want & WANT_SING) };
+    }
+    return ev;
   }
   return null;
 }
@@ -239,6 +293,14 @@ export function parseLogs(logs) {
     if (m) { out.push({ kind: "ask", index: +m[1], slot: +m[2], query: m[3] }); continue; }
     m = line.match(/OMEN-1 REPLY #(\d+) \((\d+) LETTERS\): (.*)/);
     if (m) { out.push({ kind: "reply", index: +m[1], len: +m[2], text: m[3] }); continue; }
+    m = line.match(/OMEN-1 #(\d+) DRAW R(\d+) ([0-9a-f]+)/);
+    if (m) { out.push({ kind: "draw", index: +m[1], row: +m[2], px: Uint8Array.from(m[3].match(/../g), (x) => parseInt(x, 16)) }); continue; }
+    m = line.match(/OMEN-1 #(\d+) SINGS (\S+) ON (\d+)/);
+    if (m) { out.push({ kind: "sings", index: +m[1], mode: m[2], tonic: +m[3] }); continue; }
+    m = line.match(/OMEN-1 #(\d+) SING N(\d+) (\S)/);
+    if (m) { out.push({ kind: "sing", index: +m[1], pos: +m[2], ch: m[3] }); continue; }
+    m = line.match(/OMEN-1 #(\d+) (WRITTEN|DONE)$/);
+    if (m) { out.push({ kind: m[2].toLowerCase(), index: +m[1] }); continue; }
     m = line.match(/OMEN-1 REPLY CLOSED, (\d+) LAMPORTS RETURNED/);
     if (m) { out.push({ kind: "closed", lamports: +m[1] }); continue; }
     m = line.match(/OMEN-1 #(\d+) EXPIRED/);
@@ -285,6 +347,24 @@ export function writeReply(m, rec, startH, topic, rng = replyRng(rec.slot, rec.i
 export function referenceReply(m, ev) {
   const route = classify(m.router, ev.query);
   return { ...writeReply(m, ev, ev.startH, route.topic), route };
+}
+
+// The picture and song for a reply's final state, as the program makes them.
+export function referenceArt(a, h) {
+  const s = art.sing(a, h);
+  return { px: art.draw(a.pic, h), notes: s.notes, mode: s.cls, tonic: s.tonic };
+}
+
+// Checks a reply's art evidence against the reference. A part that was asked for must match it, and a part that was
+// not asked for must be empty. Returns null for a part that was not asked for.
+export function checkArt(a, h, ev) {
+  const ra = referenceArt(a, h);
+  const picture = ev.draws ? ra.px.every((v, i) => v === ev.px[i]) : null;
+  const song = ev.sings
+    ? ra.notes.length === ev.notes.length && ra.notes.every((v, i) => v === ev.notes[i]) && ra.mode === ev.mode && ra.tonic === ev.tonic
+    : null;
+  const empty = (ev.draws || ev.px.every((v) => v === 0)) && (ev.sings || ev.notes.length === 0);
+  return { picture, song, ok: empty && picture !== false && song !== false && (ev.draws || ev.sings) };
 }
 
 export { b58decode, b58encode };

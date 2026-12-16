@@ -21,3 +21,7 @@ model/out/*
 !model/out/omen-v3.bin
 !model/out/omen-v3.vectors.json
 !model/out/router.json
+!model/out/omen-v4.bin
+!model/out/omen-v4.vectors.json
+!model/out/router-v4.json
+!model/out/omen-art.bin

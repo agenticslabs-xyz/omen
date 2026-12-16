@@ -1,6 +1,6 @@
 // Omen-1 relayer. Pays the fees so visitors never need a wallet.
 //
-// It only ever signs Omen's own instructions: ask, step and absorb. Absorb closes the reply and the rent comes back here. Each request makes a few RPC calls,
+// It only ever signs Omen's own instructions: ask, step (writing, drawing and singing) and absorb. Absorb closes the reply and the rent comes back here. Each request makes a few RPC calls,
 // which keeps it inside the Workers subrequest limit. The browser watches the reply account itself.
 //
 // Secrets and settings (wrangler.toml [vars] and .dev.vars):
@@ -8,6 +8,7 @@
 //   RPC_URL       Solana RPC the relayer sends to
 //   PROGRAM_ID    Omen's program
 //   MODEL_ID      Omen's frozen weights account
+//   ART_ID        Omen's frozen art account, the picture and song heads (optional; replies then stop at the text)
 //   CLUSTER       devnet, localnet ...
 //   PUBLIC_RPC    RPC the site should read from (optional, defaults to RPC_URL)
 //   PUBLIC_WS     websocket the site streams Omen's logs from (optional, derived from PUBLIC_RPC by the site)
@@ -34,7 +35,8 @@ async function setup(env) {
   // The hidden size comes from the frozen weights: model header, then "GRU1", then H as u16.
   const acc = await new Rpc(env.RPC_URL).getAccount(env.MODEL_ID);
   const H = acc.data[omen.HDR + 4] | (acc.data[omen.HDR + 5] << 8);
-  cached = { envKey: env.RELAYER_KEY, program, model, mind, payer, H, per: Number(env.LETTERS_PER_STEP || 1), seq: Math.floor(Math.random() * 65536) };
+  const art = env.ART_ID ? b58decode(env.ART_ID) : null;
+  cached = { envKey: env.RELAYER_KEY, program, model, art, mind, payer, H, per: Number(env.LETTERS_PER_STEP || 1), seq: Math.floor(Math.random() * 65536) };
   return cached;
 }
 
@@ -116,10 +118,11 @@ async function handleStep(req, env, s, rpc) {
     const sig = await send(rpc, s, [omen.absorbIx(s.program, s.mind, reply, s.model, s.payer.pubkey)], blockhash);
     return json({ done: true, absorbing: true, signatures: [sig] });
   }
-  const left = Math.ceil((omen.MAX_RAW - r.raw) / s.per);
-  const k = Math.min(STEP_BATCH, left);
+  // A reply with an art region draws and sings after the text, which needs the art account.
+  if (r.art && !s.art) return json({ error: "this reply draws and sings, and the relayer has no art account" }, 500);
+  const k = Math.min(STEP_BATCH, omen.stepsLeft(r, s.per));
   const sigs = await Promise.all(Array.from({ length: k }, () =>
-    send(rpc, s, omen.withBudget(omen.stepIx(s.program, reply, s.model, s.per, s.seq++)), blockhash).catch(() => null)));
+    send(rpc, s, omen.withBudget(omen.stepIx(s.program, reply, s.model, s.per, s.seq++, r.art ? s.art : null)), blockhash).catch(() => null)));
   return json({ done: false, signatures: sigs.filter(Boolean) });
 }
 
@@ -163,6 +166,7 @@ export default {
           ws: env.PUBLIC_WS || null,
           program: env.PROGRAM_ID,
           model: env.MODEL_ID,
+          art: env.ART_ID || null,
           mind: b58encode(s.mind),
           relayer: s.payer.address,
           lettersPerStep: s.per,

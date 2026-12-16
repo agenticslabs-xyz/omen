@@ -10,7 +10,7 @@ const m = gru.parseModel(new Uint8Array(fs.readFileSync(file)));
 const v = JSON.parse(fs.readFileSync(file.replace(/\.bin$/, ".vectors.json"), "utf8"));
 let ok = true;
 for (const t of v.vectors) {
-  const r = omen.writeReply({ ...m, tauDefault: t.tau }, { index: 0, slot: 0 }, new Int8Array(m.H), t.topic, t.seed);
+  const r = omen.writeReply({ ...m, tauDefault: t.tau }, { index: 0, slot: 0, epoch: 0, slotIndex: 0, slotsInEpoch: 432000, unix: 0, hashSlot: 0, bankHash: new Uint8Array(32), lettersBefore: 0, age: 0 }, new Int8Array(m.H), t.topic, t.seed);
   const same = r.raw === t.out && r.h.every((x, i) => x === t.h[i]);
   ok &&= same;
   console.log(`topic ${t.topic} seed ${t.seed}: ${same ? "match" : "MISMATCH"}  ${r.raw.slice(0, 90)}`);

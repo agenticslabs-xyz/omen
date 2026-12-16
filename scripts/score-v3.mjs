@@ -2,7 +2,7 @@
 // with Omen's mind carried from reply to reply, then check both.
 //   routed: the topic is one the question should reach (A, B, L) or beyond the chain (C, D)
 //   intact: the written answer is word for word one of that topic's answers
-// usage: node scripts/score-v3.mjs model/out/omen-v3.bin [runs] [--show] [--sets heldout4]
+// usage: node scripts/score-v3.mjs model/out/omen-v3.bin [runs] [--show] [--sets heldout4] [--topics model/data/v4/topics.json]
 import fs from "node:fs";
 import * as gru from "../web/gru.js";
 import * as omen from "../web/omen.js";
@@ -13,7 +13,8 @@ const runs = Number(process.argv[3]) || 3;
 const show = process.argv.includes("--show");
 const si = process.argv.indexOf("--sets");
 const sets = si > 0 ? process.argv[si + 1].split(",") : ["heldout", "heldout2", "heldout3", "heldout4"];
-const topics = JSON.parse(fs.readFileSync(new URL("../model/data/v3/topics.json", import.meta.url), "utf8"));
+const ti = process.argv.indexOf("--topics");
+const topics = JSON.parse(fs.readFileSync(ti > 0 ? process.argv[ti + 1] : new URL("../model/data/v3/topics.json", import.meta.url), "utf8"));
 if (topics.length !== m.router.topics) throw new Error("topics.json does not match the blob");
 
 let mind = new Int8Array(m.H), index = 0;
