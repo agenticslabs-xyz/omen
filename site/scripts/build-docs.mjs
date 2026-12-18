@@ -81,7 +81,7 @@ function render(page) {
   let src = fs.readFileSync(path.join(ROOT, page.file), "utf8").replace(/\r\n/g, "\n");
   // The README's banner is for GitHub. The site has the real thing on its front page.
   src = src.replace(/^<p align="center"><img[^\n]*<\/p>\n+/, "");
-  // Lines meant only for GitHub, such as the link to these pages and the note the site's footer already carries.
+  // Lines meant only for GitHub, such as the link to these pages.
   src = src.replace(/<!-- github-only -->[\s\S]*?<!-- \/github-only -->\n*/g, "");
   // On the site the overview is the engine's page, so its title says so.
   if (page.file === "README.md") src = src.replace(/^# Omen\n/m, "# Omen engine\n");
@@ -254,7 +254,6 @@ ${html}
     </div>
     <footer class="foot">
       <div class="foot-in">
-        <p class="foot-note">Omen has no token. Any token using its name is unrelated.</p>
         <a href="${REPO}" target="_blank" rel="noreferrer" class="foot-link">GitHub</a>
         <a href="https://agenticslabs.xyz" target="_blank" rel="noreferrer" class="foot-brand">${logo}Created by Agentics Labs</a>
       </div>

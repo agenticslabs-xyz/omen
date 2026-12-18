@@ -879,13 +879,12 @@ function Footer({ cfg, slot }) {
   return (
     <footer className="foot">
       <div className="wrap foot-in">
-        <p>Omen has no token. Any token using its name is unrelated.</p>
+        <span className="readout">
+          <span className="readout-dot" aria-hidden="true" />
+          <span>{cfg ? cap(cfg.cluster) : 'Connecting'}</span>
+          {slot ? <span className="readout-num">Slot {fmt(slot)}</span> : null}
+        </span>
         <div className="foot-links">
-          <span className="readout">
-            <span className="readout-dot" aria-hidden="true" />
-            <span>{cfg ? cap(cfg.cluster) : 'Connecting'}</span>
-            {slot ? <span className="readout-num">Slot {fmt(slot)}</span> : null}
-          </span>
           {site.github && (
             <a href={site.github} target="_blank" rel="noreferrer" className="foot-link">
               GitHub

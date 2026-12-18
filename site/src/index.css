@@ -1698,11 +1698,6 @@ section[id] {
   align-items: center;
   gap: 16px 32px;
 }
-.foot p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-3);
-}
 .foot-links {
   display: flex;
   flex-wrap: wrap;
@@ -1736,7 +1731,7 @@ section[id] {
   width: auto;
   filter: invert(1);
 }
-/* Phones: the maker and GitHub on one line, the network readout below, then the note on its own under a hairline. */
+/* Phones: the network readout on top, then the maker and GitHub on one line. */
 @media (max-width: 600px) {
   .foot {
     padding: 28px 0 calc(32px + env(safe-area-inset-bottom));
@@ -1745,9 +1740,8 @@ section[id] {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "brand link"
       "read read"
-      "note note";
+      "brand link";
     align-items: center;
     gap: 18px 16px;
   }
@@ -1766,13 +1760,6 @@ section[id] {
     padding: 8px 12px;
     border: 1px solid var(--hair);
     background: rgba(255, 255, 255, 0.03);
-  }
-  .foot p {
-    grid-area: note;
-    padding-top: 18px;
-    border-top: 1px solid var(--hair);
-    font-size: 12px;
-    line-height: 1.6;
   }
 }
 

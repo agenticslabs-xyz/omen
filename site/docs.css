@@ -788,13 +788,9 @@ button {
   padding: 32px var(--gutter) 44px;
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 16px 28px;
-}
-.foot-note {
-  margin: 0 auto 0 0;
-  font-size: 13px;
-  color: var(--text-3);
 }
 .foot-link,
 .foot-brand {
@@ -949,9 +945,7 @@ button {
   .foot-in {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      'brand link'
-      'note note';
+    grid-template-areas: 'brand link';
     gap: 18px 16px;
     padding-bottom: calc(32px + env(safe-area-inset-bottom));
   }
@@ -960,14 +954,6 @@ button {
   }
   .foot-link {
     grid-area: link;
-  }
-  .foot-note {
-    grid-area: note;
-    margin: 0;
-    padding-top: 18px;
-    border-top: 1px solid var(--hair);
-    font-size: 12px;
-    line-height: 1.6;
   }
 }
 @media (max-width: 380px) {
