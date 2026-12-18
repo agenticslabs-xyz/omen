@@ -1,0 +1,6 @@
+# Keep LF line endings on every platform. The scripts split text files on \n.
+* text=auto eol=lf
+
+*.bin binary
+*.png binary
+*.webp binary
