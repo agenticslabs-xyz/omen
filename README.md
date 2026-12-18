@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/assets/omen-banner.webp" alt="Omen-1, the first model built on the Omen engine, answering a question on chain" width="100%"></p>
+<p align="center"><img src=".github/assets/omen-banner.webp" alt="The Omen engine. Omen-1, the first model built on it, answers a question, then draws and sings on chain" width="100%"></p>
 
 # Omen
 
