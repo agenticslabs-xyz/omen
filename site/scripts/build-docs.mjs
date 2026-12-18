@@ -15,18 +15,20 @@ const OUT = path.join(SITE, "dist", "docs");
 const REPO = "https://github.com/agenticslabs-xyz/omen";
 const HOME = "https://omen.agenticslabs.xyz";
 
-// The order of the guides in the menu.
+// The guides in reading order, in the groups the menu shows.
 const PAGES = [
-  { file: "README.md", slug: "", label: "Overview" },
-  { file: "docs/getting-started.md", slug: "getting-started" },
-  { file: "docs/writing-a-personality.md", slug: "writing-a-personality" },
-  { file: "docs/training.md", slug: "training" },
-  { file: "docs/deploying.md", slug: "deploying" },
-  { file: "docs/front-end.md", slug: "front-end" },
-  { file: "docs/art-and-nfts.md", slug: "art-and-nfts" },
-  { file: "docs/how-it-works.md", slug: "how-it-works" },
-  { file: "docs/omen-1.md", slug: "omen-1" },
+  { file: "README.md", slug: "", label: "Overview", group: "Start" },
+  { file: "docs/getting-started.md", slug: "getting-started", group: "Start" },
+  { file: "docs/writing-a-personality.md", slug: "writing-a-personality", group: "Build a model" },
+  { file: "docs/training.md", slug: "training", group: "Build a model" },
+  { file: "docs/deploying.md", slug: "deploying", group: "Build a model" },
+  { file: "docs/front-end.md", slug: "front-end", group: "Build a model" },
+  { file: "docs/art-and-nfts.md", slug: "art-and-nfts", group: "Reference" },
+  { file: "docs/how-it-works.md", slug: "how-it-works", group: "Reference" },
+  { file: "docs/omen-1.md", slug: "omen-1", group: "Reference" },
 ];
+// Labels for code blocks, by the language the Markdown names.
+const LANGS = { sh: "Shell", js: "JavaScript", json: "JSON", text: "Text", rust: "Rust", toml: "TOML" };
 const pageUrl = (slug) => (slug ? `/docs/${slug}/` : "/docs/");
 const byFile = new Map(PAGES.map((p) => [p.file, p]));
 
@@ -70,13 +72,19 @@ function render(page) {
         ids.set(base, n + 1);
         const id = n ? `${base}-${n}` : base;
         if (depth === 1 && !title) title = text;
-        if (depth === 2) headings.push({ id, text });
-        return `<h${depth} id="${id}">${html}</h${depth}>\n`;
+        if (depth === 2 || depth === 3) headings.push({ id, text, depth });
+        if (depth === 1) return `<h1 id="${id}">${html}</h1>\n`;
+        return `<h${depth} id="${id}">${html}<a class="anchor" href="#${id}" aria-label="Link to this section"></a></h${depth}>\n`;
       },
       link({ href, tokens }) {
         const text = this.parser.parseInline(tokens);
         const out = /^https?:/.test(href) && !href.startsWith(HOME);
         return `<a href="${escape(href)}"${out ? ' target="_blank" rel="noreferrer"' : ""}>${text}</a>`;
+      },
+      // Code sits in a panel with its language and, unless it shows output, a copy button.
+      code({ text, lang }) {
+        const label = LANGS[lang] || "Code";
+        return `<div class="code"><div class="code-bar"><span>${label}</span>${lang === "text" ? "" : '<button type="button" class="copy" hidden>Copy</button>'}</div><pre><code>${escape(text)}</code></pre></div>\n`;
       },
     },
   });
@@ -100,19 +108,40 @@ for (const p of built)
 for (const p of built)
   for (const m of p.html.matchAll(/href="#([^"]*)"/g)) if (!p.ids.has(m[1])) throw new Error(`${p.file} links to #${m[1]}, which has no such heading`);
 
+const GROUPS = [...new Set(built.map((p) => p.group))];
 const menu = (current) =>
-  built.map((p) => `<a href="${pageUrl(p.slug)}"${p === current ? ' class="on" aria-current="page"' : ""}>${escape(p.label)}</a>`).join("\n          ");
+  GROUPS.map((g) => `<div class="menu-group">
+            <p class="label">${escape(g)}</p>
+            <ul>
+              ${built.filter((p) => p.group === g).map((p) => `<li><a href="${pageUrl(p.slug)}"${p === current ? ' class="on" aria-current="page"' : ""}>${escape(p.label)}</a></li>`).join("\n              ")}
+            </ul>
+          </div>`).join("\n          ");
+
+const side = (p) => `<label class="search">
+            <span class="sr">Search the docs</span>
+            <input type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" data-search />
+            <kbd aria-hidden="true">/</kbd>
+          </label>
+          <div class="results" data-results hidden></div>
+          <nav class="menu" aria-label="Guides" data-menu>
+          ${menu(p)}
+          </nav>`;
+
+const logo = `<img src="/assets/al_logo.png" alt="" />`;
 
 function page(p, i) {
   const prev = built[i - 1], next = built[i + 1];
-  const onThisPage = p.headings.length > 2
+  const onThisPage = p.headings.length > 1
     ? `<nav class="toc" aria-label="On this page">
-        <p class="toc-title">On this page</p>
-        ${p.headings.map((h) => `<a href="#${h.id}">${escape(h.text)}</a>`).join("\n        ")}
-      </nav>`
+          <p class="label">On this page</p>
+          <ul>
+            ${p.headings.map((h) => `<li><a href="#${h.id}"${h.depth === 3 ? ' class="sub"' : ""}>${escape(h.text)}</a></li>`).join("\n            ")}
+          </ul>
+        </nav>`
     : "";
   const title = p.slug ? `${p.title}, Omen engine docs` : "Omen engine docs";
   const desc = p.slug ? `${p.title}. Documentation for the Omen engine, which builds language models that run inside a Solana program.` : "Documentation for the Omen engine, an open source engine for building language models that run inside a Solana program.";
+  const html = p.html.replace(/^<h1/, `<p class="kicker">${escape(p.group)}</p>\n<h1`);
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -131,55 +160,80 @@ function page(p, i) {
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/docs/docs.css" />
+    <script src="/docs/docs.js" defer></script>
   </head>
   <body>
+    <div class="sky" aria-hidden="true"></div>
     <header class="top">
-      <div class="brand">
-        <a href="https://agenticslabs.xyz" target="_blank" rel="noreferrer" class="brand-logo" aria-label="Agentics Labs"><img src="/assets/al_logo.png" alt="" /></a>
-        <span class="brand-rule" aria-hidden="true"></span>
-        <a href="/docs/" class="brand-name">Omen engine</a>
-        <span class="brand-tag">Docs</span>
+      <div class="top-in">
+        <div class="brand">
+          <a href="https://agenticslabs.xyz" target="_blank" rel="noreferrer" class="brand-logo" aria-label="Agentics Labs">${logo}</a>
+          <span class="brand-rule" aria-hidden="true"></span>
+          <a href="/docs/" class="brand-name">Omen engine</a>
+        </div>
+        <nav class="top-nav" aria-label="Site">
+          <a href="/">Omen-1</a>
+          <a href="/docs/" aria-current="page">Docs</a>
+          <a href="${REPO}" target="_blank" rel="noreferrer">GitHub</a>
+        </nav>
+        <a href="/" class="cta">Talk to Omen-1</a>
       </div>
-      <nav class="top-nav" aria-label="Site">
-        <a href="/">Try Omen-1</a>
-        <a href="${REPO}" target="_blank" rel="noreferrer">GitHub</a>
-      </nav>
     </header>
     <div class="shell">
       <aside class="side">
-        <nav class="menu" aria-label="Guides">
-          ${menu(p)}
-        </nav>
+        <div class="side-in">
+          ${side(p)}
+        </div>
       </aside>
       <main class="main">
         <details class="menu-m">
-          <summary>${escape(p.label)}</summary>
-          <nav class="menu" aria-label="Guides">
-          ${menu(p)}
-          </nav>
+          <summary><span>${escape(p.group)} <span class="slash">/</span> ${escape(p.label)}</span><span class="plus" aria-hidden="true"></span></summary>
+          <div class="menu-m-panel">
+          ${side(p)}
+          </div>
         </details>
         <article class="doc">
-${p.html}
+${html}
         </article>
         <nav class="pager" aria-label="More guides">
-          ${prev ? `<a class="prev" href="${pageUrl(prev.slug)}"><span>Previous</span>${escape(prev.label)}</a>` : "<span></span>"}
-          ${next ? `<a class="next" href="${pageUrl(next.slug)}"><span>Next</span>${escape(next.label)}</a>` : "<span></span>"}
+          ${prev ? `<a class="prev" href="${pageUrl(prev.slug)}"><span class="label">Previous</span><span class="pager-title">${escape(prev.label)}</span></a>` : "<span></span>"}
+          ${next ? `<a class="next" href="${pageUrl(next.slug)}"><span class="label">Next</span><span class="pager-title">${escape(next.label)}</span></a>` : "<span></span>"}
         </nav>
-        <p class="edit"><a href="${REPO}/blob/main/${p.file}" target="_blank" rel="noreferrer">View this page on GitHub</a></p>
+        <p class="edit"><a href="${REPO}/blob/main/${p.file}" target="_blank" rel="noreferrer">Edit this page on GitHub</a></p>
       </main>
-      ${onThisPage}
+      <aside class="aside">
+        ${onThisPage}
+      </aside>
     </div>
     <footer class="foot">
-      <p>Omen has no token. Any token using its name is unrelated.</p>
-      <a href="https://agenticslabs.xyz" target="_blank" rel="noreferrer">Created by Agentics Labs</a>
+      <div class="foot-in">
+        <p class="foot-note">Omen has no token. Any token using its name is unrelated.</p>
+        <a href="${REPO}" target="_blank" rel="noreferrer" class="foot-link">GitHub</a>
+        <a href="https://agenticslabs.xyz" target="_blank" rel="noreferrer" class="foot-brand">${logo}Created by Agentics Labs</a>
+      </div>
     </footer>
   </body>
 </html>
 `;
 }
 
+// What the search box looks through: every guide's title and group, its opening text, and each section's heading
+// and text.
+const plain = (html) => unescape(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+const index = built.map((p) => {
+  const at = p.headings.map((h) => p.html.indexOf(`id="${h.id}"`));
+  const start = (i) => p.html.lastIndexOf("<h", at[i]);
+  return {
+    title: p.label, group: p.group, url: pageUrl(p.slug),
+    body: plain(p.html.slice(0, at.length ? start(0) : undefined)),
+    sections: p.headings.map((h, i) => ({ text: h.text, id: h.id, body: plain(p.html.slice(at[i], i + 1 < at.length ? start(i + 1) : undefined)).replace(/^id="[^"]*">/, "") })),
+  };
+});
+
 fs.mkdirSync(OUT, { recursive: true });
 fs.copyFileSync(path.join(SITE, "docs.css"), path.join(OUT, "docs.css"));
+fs.copyFileSync(path.join(SITE, "docs.js"), path.join(OUT, "docs.js"));
+fs.writeFileSync(path.join(OUT, "search.json"), JSON.stringify(index));
 built.forEach((p, i) => {
   const dir = path.join(OUT, p.slug);
   fs.mkdirSync(dir, { recursive: true });
