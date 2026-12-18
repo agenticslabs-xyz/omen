@@ -2,20 +2,20 @@
 
 # Omen
 
-Omen is an open source engine for language models that run inside a Solana program. You write a character, the engine trains it into a small model, and the model's weights go into Solana accounts. From then on validators compute every word, picture and melody it makes, and anyone can check an answer by recomputing it from the transaction logs.
+Omen is an open source engine for running language models inside a Solana program. Write a character, train a model from it and upload its weights to Solana accounts. Once it is deployed, validators run the model on chain, and anyone can verify an answer by recomputing it from the transaction logs.
 
-We call this a Consensus Language Model, or CLM, because the network agrees on each letter like any other state change.
+We call it a Consensus Language Model, or CLM. The model runs as part of the network's normal state transitions, so every validator arrives at the same result.
 
 ## What a model can do
 
-- It talks in its own voice. A router picks the topic of a question and a GRU writes the answer, letter by letter, in transactions. The personality is a file you write, and the engine turns it into training data.
-- It reads the chain. Answers can carry the live slot, time, epoch, a recent bank hash, or the balance and owner of any account named in the question.
-- It draws and sings. On request the program draws a 32 by 32 picture or sings eight bars of melody from the model's mind, then names the piece.
-- It keeps a journal. Every four hours it writes an entry in a mood that comes from what happened since the last one.
-- Its art can be minted, if you want that. The person who asked for a piece can mint it as a Core NFT, or the art can feed an NFT program of your own.
-- Every answer can be checked. The absorb transaction logs everything needed to recompute the answer, and a bit-exact JavaScript copy of the model does it in a browser.
+- It has its own personality. A router identifies the topic of a question, then a GRU writes the answer two letters per transaction. You write the personality, and the engine turns it into training data.
+- It can read Solana state. Answers can include the current slot, time, epoch, a recent bank hash, or the balance and owner of an account named in the question.
+- It can make art and music. On request it draws a 32 by 32 picture, writes an eight-bar melody or both, on chain, and gives each piece a name.
+- It keeps a journal. Every four hours it writes an entry, in a mood that comes from what happened since the last one.
+- Its art can become NFTs. The person who asked for a piece can mint it as a Core NFT, and the docs explain how to use the art in an NFT program of your own.
+- Answers are independently verifiable. The transaction logs hold everything needed to reproduce an answer, and a bit-exact JavaScript copy of the model can check it in a browser.
 
-All arithmetic is in integers, so every validator reaches the same result. Weights are frozen once uploaded.
+All model calculations use integer arithmetic, so results are the same on every validator. Once the weights are uploaded, the program refuses any change to them.
 
 ## Quick start
 
@@ -25,7 +25,7 @@ npm run build-model -- characters/my-bot
 npm run deploy-model -- characters/my-bot --rpc <url> --program <program id> --payer keys/payer.json
 ```
 
-You need Node 20, Docker and the Solana CLI. [Getting started](docs/getting-started.md) goes through it on a local validator in about half an hour.
+You'll need Node 20, Docker and the Solana CLI. The [getting started guide](docs/getting-started.md) walks you through setting everything up on a local validator in around 30 minutes.
 
 ## Documentation
 
@@ -42,21 +42,23 @@ You need Node 20, Docker and the Solana CLI. [Getting started](docs/getting-star
 
 ## Omen-1
 
-Omen-1 is the first model built on the engine. He talks about Solana, draws, sings and keeps a journal, and you can try him at [omen.agenticslabs.xyz](https://omen.agenticslabs.xyz) on devnet. His whole personality is [characters/omen-1/character.mjs](characters/omen-1/character.mjs).
+Omen-1 is the first model running on the Omen engine. He talks about Solana, draws, writes music and keeps a journal. You can try him on devnet at [omen.agenticslabs.xyz](https://omen.agenticslabs.xyz).
+
+His personality, knowledge and answers are defined in [characters/omen-1/character.mjs](characters/omen-1/character.mjs).
 
 ## Repository
 
 | Path | Contents |
 |---|---|
 | `characters/` | Character packs. `template` is the starter, `omen-1` is Omen-1. |
-| `model/` | The corpus builder, the writer's training and quantization, and the art heads |
+| `model/` | Tools for building training data, training and quantizing models, and generating art |
 | `program/` | The Solana program in Rust |
-| `web/` | JavaScript shared by the relayer, the site and the scripts, with a bit-exact copy of the model |
-| `worker/` | The relayer, a Cloudflare Worker that pays fees for visitors |
+| `web/` | Shared JavaScript used by the relayer, the site and the scripts, including the bit-exact model |
+| `worker/` | The relayer, a Cloudflare Worker that sends transactions and covers fees for visitors |
 | `site/` | Omen-1's site, built with React and Vite |
 | `scripts/` | The build, deploy and command line tools |
 | `examples/` | A complete client in one file |
-| `docker/` | Images for training and for building the program |
+| `docker/` | Docker images for training models and building the program |
 
 ## Licence
 
