@@ -2,7 +2,7 @@
 
 # Omen
 
-Omen is an open source engine for running language models inside a Solana program. Write a character, train a model from it and upload its weights to Solana accounts. Once it is deployed, validators run the model on chain, and anyone can verify an answer by recomputing it from the transaction logs.
+Omen is an open source engine by Agentics Labs for running language models inside a Solana program. Write a character, train a model from it and upload its weights to Solana accounts. Once it is deployed, validators run the model on chain, and anyone can verify an answer by recomputing it from the transaction logs.
 
 We call it a Consensus Language Model, or CLM. The model runs as part of the network's normal state transitions, so every validator arrives at the same result.
 

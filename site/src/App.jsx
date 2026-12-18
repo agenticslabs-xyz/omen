@@ -248,7 +248,7 @@ function Talk({ cfg, error, feed, live, mood, gallery, art, busyRef, slotRef, on
         <h1>
           <span>The first CLM</span> <span>on Solana</span>
         </h1>
-        <p className="lede">A living consensus language model on Solana that sings, draws and holds conversations, all computed on-chain.</p>
+        <p className="lede">A living language model on Solana that can talk, draw and make music, all on-chain.</p>
       </div>
 
       <div className="orb-slot" ref={slotRef} aria-hidden="true" />
