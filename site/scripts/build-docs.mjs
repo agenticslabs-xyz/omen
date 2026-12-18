@@ -182,7 +182,10 @@ function page(p, i) {
           </ul>
         </nav>`
     : "";
-  const title = p.slug ? `${p.title}, Omen engine docs` : "Omen engine docs";
+  // Tab titles read "Page | Omen Docs", as on Agentics Labs' other sites. Omen-1's page says what it is, so the tab is
+  // not just two names.
+  const page = p.slug === "omen-1" ? "Omen-1 model" : p.title;
+  const title = p.slug ? `${page} | Omen Docs` : "Omen Docs | Language models on Solana";
   const desc = p.slug ? `${p.title}. Documentation for the Omen engine, which builds language models that run inside a Solana program.` : "Documentation for the Omen engine, an open source engine for building language models that run inside a Solana program.";
   const html = p.html.replace(/^<h1/, `<p class="kicker">${escape(p.group)}</p>\n<h1`);
   return `<!doctype html>
@@ -195,6 +198,7 @@ function page(p, i) {
     <meta name="theme-color" content="#0a0a0a" />
     <link rel="canonical" href="${HOME}${pageUrl(p.slug)}" />
     <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Omen" />
     <meta property="og:title" content="${escape(title)}" />
     <meta property="og:description" content="${escape(desc)}" />
     <meta property="og:image" content="${HOME}/og.png" />
