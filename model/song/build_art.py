@@ -1,9 +1,9 @@
-"""Pack Omen's art blob: the song head (quantized GRU1), its start settings (SNG1) and the picture network (PIC1).
-Layout in web/art.js. The integer song GRU is quant.py's, unchanged.
+"""Pack Omen's art blob: the song head (quantized GRU1), its start settings (SNG1), the picture network (PIC1) and
+the words Omen names its art with (NAM1). Layout in web/art.js. The integer song GRU is quant.py's, unchanged.
 
-usage: python build_art.py --ckpt data/song/song.pt --pic data/song/pic.bin --out out/omen-art.bin
+usage: python build_art.py --ckpt data/song/song.pt --pic data/song/pic.bin --names song/names.json --out out/omen-art.bin
 """
-import argparse, hashlib, os, struct, sys
+import argparse, hashlib, json, os, struct, sys
 import numpy as np
 import torch
 
@@ -18,10 +18,27 @@ def pad(b):
     return b + b"\0" * (-len(b) % 8)
 
 
+def names_section(n, modes):
+    """NAM1: header, then word groups in the order the program reads them. Song adjectives follow the song's modes."""
+    groups = n["pictureAdjectives"] + n["pictureNouns"] + [n["songAdjectives"][m.upper()] for m in modes] + n["songNouns"]
+    assert len(n["pictureAdjectives"]) == 4 and len(n["pictureNouns"]) == 6 and len(n["songNouns"]) == 6
+    t = n["thresholds"]
+    body = b""
+    for g in groups:
+        assert 0 < len(g) < 256
+        body += bytes([len(g)])
+        for w in g:
+            assert w == w.upper() and 0 < len(w) <= 12 and all(c.isalpha() for c in w), w
+            body += bytes([len(w)]) + w.encode("ascii")
+    head = struct.pack("<4sHBx3B2BxH8x", b"NAM1", len(groups), t["holds"], *t["bright"], *t["hue"], t["busy"])
+    return pad(head + body)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--pic", required=True)
+    ap.add_argument("--names", default=os.path.join(os.path.dirname(__file__), "names.json"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--tau", type=int, default=205)
     a = ap.parse_args()
@@ -41,9 +58,10 @@ def main():
     sng += pad(labels)
     pic = open(a.pic, "rb").read()
     assert pic[:4] == b"PIC1" and len(pic) % 8 == 0
-    blob = struct.pack("<4sIII", b"ART1", len(song), len(sng), len(pic)) + song + sng + pic
+    nam = names_section(json.load(open(a.names, encoding="utf-8")), ck["modes"])
+    blob = struct.pack("<4sIIII4x", b"ART2", len(song), len(sng), len(pic), len(nam)) + song + sng + pic + nam
     open(a.out, "wb").write(blob)
-    print(f"song H={hs} V={q.V}, {len(song)} bytes; start settings {len(sng)}; picture {len(pic)}")
+    print(f"song H={hs} V={q.V}, {len(song)} bytes; start settings {len(sng)}; picture {len(pic)}; names {len(nam)}")
     print(f"art blob {len(blob)} bytes sha256 {hashlib.sha256(blob).hexdigest()}")
 
 

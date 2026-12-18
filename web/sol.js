@@ -124,6 +124,21 @@ export class Rpc {
       return j.result;
     }
   }
+  // Several calls in one request, so a Worker uses one subrequest for them. Results come back in order, null for a
+  // call that failed. An endpoint that does not take batches gets the calls one by one.
+  async batch(calls) {
+    if (!calls.length) return [];
+    const res = await fetch(this.url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(calls.map(([method, params], i) => ({ jsonrpc: "2.0", id: i, method, params }))),
+    });
+    const j = await res.json().catch(() => null);
+    if (!Array.isArray(j)) return Promise.all(calls.map(([m, p]) => this.call(m, p).catch(() => null)));
+    const out = new Array(calls.length).fill(null);
+    for (const r of j) if (r && !r.error && r.id >= 0 && r.id < calls.length) out[r.id] = r.result;
+    return out;
+  }
   async getAccount(pubkey, commitment = "confirmed") {
     const r = await this.call("getAccountInfo", [pubkey, { encoding: "base64", commitment }]);
     if (!r.value) return null;

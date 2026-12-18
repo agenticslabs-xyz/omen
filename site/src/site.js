@@ -6,4 +6,6 @@ export const site = {
   // Who made Omen. Hosted under Agentics Labs at omen.agenticslabs.xyz.
   creator: { name: 'Agentics Labs', url: 'https://agenticslabs.xyz' },
   showCreator: true,
+  // The source, linked from the top bar. Leave empty to hide the link.
+  github: 'https://github.com/agenticslabs-xyz/omen',
 };

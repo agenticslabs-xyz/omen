@@ -15,7 +15,7 @@ const key2i = new Map(topics.map((t, i) => [t.key, i]));
 const data = fs.readFileSync(topicsPath.replace(/\.json$/, ".router.tsv"), "utf8").split("\n").filter(Boolean)
   .map((l) => { const [t, q] = l.split("\t"); return [features(toBytes(q), BUCKETS), Number(t)]; });
 
-let seed = 12345;
+let seed = Number(arg("--seed", 12345)) >>> 0;
 const rand = () => {
   seed = (seed + 0x6d2b79f5) >>> 0;
   let t = seed;
@@ -55,7 +55,7 @@ let mx = 0;
 for (const w of W) mx = Math.max(mx, Math.abs(w));
 const s = 127 / mx;
 const router = {
-  buckets: BUCKETS, topics: T, unknown: UNKNOWN, margin: 0,
+  buckets: BUCKETS, topics: T, unknown: UNKNOWN, margin: 0, labels: topics.map((t) => t.label),
   W: Int8Array.from(W, (w) => Math.max(-127, Math.min(127, Math.round(w * s)))),
   b: Int32Array.from(b, (v) => Math.round(v * s)),
 };

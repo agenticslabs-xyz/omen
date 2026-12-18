@@ -2,19 +2,30 @@
 // Hashed word and character n-gram features into a linear int8 layer, one score per topic.
 // Matches program/src/router.rs bit for bit.
 
-// Upper case, anything but A-Z and 0-9 becomes a space, then split into words.
+// A run of letters and digits this long is an address, and the router reads it as the word ADDRESS.
+export const ADDRESS_RUN = 32;
+
+// Upper case, anything but A-Z and 0-9 becomes a space, then split into words. Words of 128 characters or more keep
+// their first 128, as the program does.
 export function words(bytes) {
   const out = [];
-  let w = "";
+  let w = "", n = 0;
+  const end = () => { if (n) out.push(n >= ADDRESS_RUN ? "ADDRESS" : w); w = ""; n = 0; };
   for (const b0 of bytes) {
     let b = b0;
     if (b >= 97 && b <= 122) b -= 32;
     const keep = (b >= 65 && b <= 90) || (b >= 48 && b <= 57);
-    if (keep) w += String.fromCharCode(b);
-    else if (w) { out.push(w); w = ""; }
+    if (keep) { if (n < 128) w += String.fromCharCode(b); n++; }
+    else end();
   }
-  if (w) out.push(w);
+  end();
   return out;
+}
+
+// What each topic is for: 0 a question, 1 reading an address (labels starting "READ "), 2 a journal mood ("MOOD ").
+export const KIND_ASK = 0, KIND_READ = 1, KIND_MOOD = 2;
+export function topicKind(label) {
+  return label.startsWith("READ ") ? KIND_READ : label.startsWith("MOOD ") ? KIND_MOOD : KIND_ASK;
 }
 
 // FNV-1a, 32 bit, over the bytes of an ASCII string.
@@ -36,24 +47,27 @@ export function features(bytes, buckets) {
   return out;
 }
 
-// router: { buckets, topics, unknown, margin, W (Int8Array buckets*topics), b (Int32Array topics) }
-// Returns { topic, best, second, margin, scores }. The top topic wins only if it leads the next one by at least
-// router.margin; otherwise the question goes to the unknown topic. Ties go to the lower index.
-export function classify(router, bytes) {
+// router: { buckets, topics, unknown, margin, W (Int8Array buckets*topics), b (Int32Array topics), labels }
+// Returns { topic, best, second, margin, scores }. Only topics of the right kind compete: READ topics when the
+// program read an address in the question (subject), question topics otherwise. Mood topics never do.
+// For a question, the top topic wins only if it leads the next one by at least router.margin; otherwise it goes to
+// the unknown topic. A question with an address always goes to the best READ topic. Ties go to the lower index.
+export function classify(router, bytes, subject = false) {
   const T = router.topics;
+  const kinds = (router.kinds ||= Uint8Array.from(router.labels, topicKind));
+  const want = subject ? KIND_READ : KIND_ASK;
   const z = Int32Array.from(router.b);
   const f = features(bytes, router.buckets);
   for (const k of f) {
     const o = k * T;
     for (let c = 0; c < T; c++) z[c] += router.W[o + c];
   }
-  let best = 0;
-  for (let c = 1; c < T; c++) if (z[c] > z[best]) best = c;
-  let second = best === 0 ? 1 : 0;
-  for (let c = 0; c < T; c++) if (c !== best && z[c] > z[second]) second = c;
+  let best = -1, second = -1;
+  for (let c = 0; c < T; c++) if (kinds[c] === want && (best < 0 || z[c] > z[best])) best = c;
+  for (let c = 0; c < T; c++) if (kinds[c] === want && c !== best && (second < 0 || z[c] > z[second])) second = c;
   const lead = z[best] - z[second];
   // A question with no letters or digits at all goes to the unknown topic too.
-  const topic = f.length && lead >= router.margin ? best : router.unknown;
+  const topic = subject ? best : f.length && lead >= router.margin ? best : router.unknown;
   return { topic, best, second, margin: lead, scores: z };
 }
 

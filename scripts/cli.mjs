@@ -7,8 +7,12 @@
 //   node scripts/cli.mjs run     --rpc URL --program ID --model ID --payer PUBKEY_OR_KEYPAIR [--prompt TEXT] [--n 100] [--seed 1] [--tau 205] [--per 2]
 //   node scripts/cli.mjs verify  --rpc URL --program ID --model ID --payer ... --vectors model/out/model.vectors.json
 //   node scripts/cli.mjs boot    --rpc URL --program ID --model ID --payer KEYPAIR
-//   node scripts/cli.mjs ask     --rpc URL --program ID --model ID --payer KEYPAIR [--art ID] [--parallel 6] QUESTION...
+//   node scripts/cli.mjs ask     --rpc URL --program ID --model ID --payer KEYPAIR [--art ID] [--parallel 6] [--claim KEYPAIR] QUESTION...
+//   node scripts/cli.mjs gallery-init --rpc URL --program ID --payer UPGRADE_AUTHORITY_KEYPAIR --uri https://host/nft
+//   node scripts/cli.mjs mint    --rpc URL --program ID --model ID --payer KEYPAIR --index N --owner PUBKEY --claim KEYPAIR
 //   node scripts/cli.mjs sweep   --rpc URL --program ID --payer KEYPAIR [--after 4500]
+//   node scripts/cli.mjs journal-init --rpc URL --program ID --model ID --payer KEYPAIR
+//   node scripts/cli.mjs journal --rpc URL --program ID --model ID --payer KEYPAIR --art ID [--parallel 6]
 import crypto from "node:crypto";
 import fs from "node:fs";
 import {
@@ -247,7 +251,16 @@ async function ask(o) {
   const [reply, rbump] = await omen.replyAddress(program, mind, before.asks);
   const replyAddr = b58encode(reply);
   const t0 = Date.now();
-  const askSig = await send(rpc, payer, omen.withBudget(omen.askIx(program, mind, reply, rbump, modelPk, payer.pubkey, query), omen.ASK_UNITS));
+  // The journal, so Omen can say how it last felt, and the address the question names, so Omen can read it.
+  const [journalPk] = await omen.journalAddress(program, mind);
+  const [galleryPk] = await omen.galleryAddress(program);
+  const named = omen.findAddress(query);
+  const extra = [journalPk, galleryPk, ...(named ? [b58decode(named)] : [])];
+  // The key that may mint this reply's art. Written to --claim, or made up and thrown away.
+  const claimFile = o.claim || null;
+  if (claimFile && !fs.existsSync(claimFile)) keygen(claimFile);
+  const claim = claimFile ? loadKeypair(claimFile).pubkey : null;
+  const askSig = await send(rpc, payer, omen.withBudget(omen.askIx(program, mind, reply, rbump, modelPk, payer.pubkey, query, extra, claim), omen.ASK_UNITS));
   const per = Number(o.per || 1);
   console.log(`> ${query}\nreply #${before.asks} ${replyAddr}\nask ${askSig}`);
   let seq = 0, txs = 1, failed = 0, units = [], stuck = 0, lastLeft = Infinity;
@@ -280,13 +293,13 @@ async function ask(o) {
   }
   const last = omen.parseReply((await rpc.getAccount(replyAddr)).data, m.H);
   const balBefore = (await rpc.call("getBalance", [payer.address, { commitment: "confirmed" }])).value;
-  const absorbSig = await send(rpc, payer, [omen.absorbIx(program, mind, reply, modelPk, payer.pubkey)]);
+  const absorbSig = await send(rpc, payer, [omen.absorbIx(program, mind, reply, modelPk, payer.pubkey, last.art && last.claim ? galleryPk : null)]);
   txs++;
   const balAfter = (await rpc.call("getBalance", [payer.address, { commitment: "confirmed" }])).value;
   // The reply account is gone now. Everything is checked from the absorb transaction's logs.
   const tx = await rpc.call("getTransaction", [absorbSig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
   const ev = omen.parseEvidence(tx.meta.logMessages);
-  const ref = omen.referenceReply(m, ev);
+  const ref = omen.referenceReply(m, ev, artModel, o.program);
   const askTx = await rpc.call("getTransaction", [askSig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
   const askLogs = askTx.meta.logMessages;
   console.log(`\nask used ${askTx.meta.computeUnitsConsumed} units`);
@@ -301,8 +314,10 @@ async function ask(o) {
   console.log(`evidence text equals account text: ${ev.text === last.text}`);
   console.log(`matches local reference from logs alone: ${ref.text === ev.text}${ref.text === ev.text ? "" : "\nreference: " + ref.text}`);
   console.log(`mind took reply state: ${after.h.every((v, i) => v === last.h[i])}`);
+  if (ev.subject) console.log(`read ${ev.address}: ${ev.lamports} lamports, ${ev.dataLen} bytes, owner ${ev.owner}`);
   if (ev.art) {
-    const chk = omen.checkArt(artModel, ref.h, ev.art);
+    const chk = omen.checkArt(artModel, ev);
+    console.log(`names: picture ${JSON.stringify(ev.art.picName)} song ${JSON.stringify(ev.art.songName)}`);
     console.log(`art account ${ev.art.account}, asked for ${[ev.art.draws && "picture", ev.art.sings && "song"].filter(Boolean).join(" and ")}`);
     if (ev.art.sings) console.log(`song in ${artModel.sng.labels[ev.art.mode]} on ${ev.art.tonic}: ${ev.art.notes.map((c) => artModel.song.vocab[c]).join("")}`);
     console.log(`picture matches reference: ${chk.picture}, song matches reference: ${chk.song}, art evidence checks out: ${chk.ok}`);
@@ -334,7 +349,112 @@ async function sweep(o) {
   console.log(`closed ${closed}`);
 }
 
+async function journalInit(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const model = b58decode(o.model);
+  const payer = loadKeypair(o.payer);
+  const [mind] = await omen.mindAddress(program, model);
+  const [journal, bump] = await omen.journalAddress(program, mind);
+  if (await rpc.getAccount(b58encode(journal))) { console.log(`journal already exists: ${b58encode(journal)}`); return; }
+  const [gallery] = await omen.galleryAddress(program);
+  const sig = await send(rpc, payer, [omen.journalInitIx(program, journal, bump, mind, model, payer.pubkey, (await rpc.getAccount(b58encode(gallery))) ? gallery : null)]);
+  console.log(`journal ${b58encode(journal)}\ninit ${sig}`);
+}
+
+// Writes one journal entry the way the relayer's cron does: open (the program refuses until the gap has passed),
+// draw, write, absorb. Then checks the entry against the local reference from the absorb logs alone.
+async function journalEntry(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const modelPk = b58decode(o.model);
+  const payer = loadKeypair(o.payer);
+  const { m } = await fetchModel(rpc, o.model);
+  const artPk = b58decode(o.art);
+  const artModel = omen.parseModelAccount((await rpc.getAccount(o.art)).data).art;
+  const per = Number(o.per || 2), parallel = Number(o.parallel || 6);
+  const [mind] = await omen.mindAddress(program, modelPk);
+  const [journal] = await omen.journalAddress(program, mind);
+  const j = omen.parseJournal((await rpc.getAccount(b58encode(journal))).data, m.H);
+  const [entry, bump] = await omen.entryAddress(program, mind, j.opened);
+  const addr = b58encode(entry);
+  const [gallery] = await omen.galleryAddress(program);
+  const openSig = await send(rpc, payer, omen.withBudget(omen.journalOpenIx(program, journal, mind, entry, bump, modelPk, payer.pubkey, gallery), omen.ASK_UNITS));
+  const openTx = await rpc.call("getTransaction", [openSig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+  console.log(`entry J#${j.opened} ${addr}\nopen used ${openTx.meta.computeUnitsConsumed} units`);
+  for (const l of openTx.meta.logMessages.filter((x) => x.includes("OMEN-1"))) console.log(l.replace("Program log: ", ""));
+  let seq = 0, txs = 1, units = [];
+  for (;;) {
+    const r = omen.parseReply((await rpc.getAccount(addr)).data, m.H);
+    if (r.phase === omen.DONE) break;
+    if (o.measure) {
+      const sim = await rpc.simulate(payer.pubkey, omen.withBudget(omen.stepIx(program, entry, modelPk, per, 65535, artPk)));
+      if (!sim.err) units.push([{ 1: "write", 3: "draw", 4: "sing" }[r.phase], sim.unitsConsumed]);
+    }
+    const k = r.phase === omen.WRITING ? Math.min(parallel, Math.ceil((omen.MAX_RAW - r.raw) / per)) : 1;
+    await Promise.allSettled(Array.from({ length: k }, () => send(rpc, payer, omen.withBudget(omen.stepIx(program, entry, modelPk, per, seq++, artPk)))));
+    txs += k;
+    const now = omen.parseReply((await rpc.getAccount(addr)).data, m.H);
+    process.stdout.write(`\r${now.text}`);
+  }
+  const absorbSig = await send(rpc, payer, [omen.absorbIx(program, mind, entry, modelPk, payer.pubkey, journal)]);
+  txs++;
+  const tx = await rpc.call("getTransaction", [absorbSig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+  const ev = omen.parseEvidence(tx.meta.logMessages);
+  const ref = omen.referenceReply(m, ev, artModel, o.program);
+  const chk = omen.checkArt(artModel, ev);
+  const after = omen.parseJournal((await rpc.getAccount(b58encode(journal))).data, m.H);
+  const e = after.entries[0];
+  console.log(`\n--- ${txs} transactions, mood ${omen.journal.MOODS[ev.mood]} (reference ${omen.journal.MOODS[ref.route.mood]})`);
+  console.log(`picture ${JSON.stringify(ev.art.picName)} matches reference: ${chk.picture}`);
+  console.log(`text matches local reference from logs alone: ${ref.text === ev.text}${ref.text === ev.text ? "" : "\nreference: " + ref.text}`);
+  console.log(`journal now opened ${after.opened} finished ${after.finished}, newest J#${e?.number} ${e?.moodName} ${JSON.stringify(e?.name)}: ${e?.text}`);
+  console.log(`journal entry equals evidence: ${e?.text === ev.text && e?.name === ev.art.picName && e?.mood === ev.mood}`);
+  console.log(`journal snapshot took the entry's final state: ${after.snapshot.every((v, i) => v === ref.h[i])}`);
+  for (const kind of ["write", "draw"]) {
+    const u = units.filter((x) => x[0] === kind).map((x) => x[1]);
+    if (u.length) console.log(`step compute (${kind}): min ${Math.min(...u)} max ${Math.max(...u)} over ${u.length} samples`);
+  }
+}
+
+// Creates the gallery and the collection, once. The payer must be the program's upgrade authority.
+async function galleryInit(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const payer = loadKeypair(o.payer);
+  const [gallery] = await omen.galleryAddress(program);
+  const [collection] = await omen.collectionAddress(program);
+  if (await rpc.getAccount(b58encode(gallery))) { console.log(`gallery already exists: ${b58encode(gallery)}`); return; }
+  const sig = await send(rpc, payer, [setComputeLimit(400_000), await omen.galleryInitIx(program, payer.pubkey, o.uri.replace(/\/+$/, ""))]);
+  const tx = await rpc.call("getTransaction", [sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+  for (const l of tx.meta.logMessages.filter((x) => x.includes("OMEN-1"))) console.log(l.replace("Program log: ", ""));
+  console.log(`gallery ${b58encode(gallery)}\ncollection ${b58encode(collection)}\ninit ${sig}`);
+  // Grow it to hold --keep records (default 256), 10,240 bytes per transaction.
+  const want = 256 + Number(o.keep || 256) * 152;
+  for (let len = 10_240; len < want; len += 10_240) {
+    const g = await send(rpc, payer, [await omen.galleryGrowIx(program, payer.pubkey, Math.min(10_240, want - len))]);
+    const t = await rpc.call("getTransaction", [g, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+    console.log(t.meta.logMessages.find((x) => x.includes("GALLERY HOLDS")).replace("Program log: ", ""));
+  }
+}
+
+// Mints a reply's art from the gallery to --owner, signed by the claim key the question was asked with.
+async function mint(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const payer = loadKeypair(o.payer);
+  const claim = loadKeypair(o.claim);
+  const [mind] = await omen.mindAddress(program, b58decode(o.model));
+  const ix = await omen.mintIx(program, mind, Number(o.index), b58decode(o.owner), claim.pubkey, payer.pubkey);
+  const sig = await send(rpc, payer, [setComputeLimit(400_000), ix], [claim]);
+  const tx = await rpc.call("getTransaction", [sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+  console.log(`mint used ${tx.meta.computeUnitsConsumed} units`);
+  for (const l of tx.meta.logMessages.filter((x) => x.includes("OMEN-1"))) console.log(l.replace("Program log: ", ""));
+  const [piece] = await omen.pieceAddress(program, mind, Number(o.index));
+  console.log(`piece ${b58encode(piece)}\nmint ${sig}`);
+}
+
 const [cmd, o] = args();
-const cmds = { upload, info, run, verify, boot, ask, sweep, keygen: async () => console.log(keygen(o._[0])) };
+const cmds = { upload, info, run, verify, boot, ask, sweep, "journal-init": journalInit, "gallery-init": galleryInit, mint, journal: journalEntry, keygen: async () => console.log(keygen(o._[0])) };
 if (!cmds[cmd]) { console.error("commands: " + Object.keys(cmds).join(", ")); process.exit(2); }
 cmds[cmd](o).catch((e) => { console.error(e.message); process.exit(1); });

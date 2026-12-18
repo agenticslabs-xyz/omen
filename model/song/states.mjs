@@ -1,4 +1,5 @@
-// Omen's final states after real answers, for training the song head and tuning the picture head.
+// States the art heads read, for training the song head and tuning the picture head: with ART=1, the mind a request
+// to draw or sing finds (with the program's slot noise), otherwise Omen's final states after real answers.
 // Each answer starts from the state the previous one left, as the mind does on chain.
 // The art only runs after a request to draw or sing, so with ART=1 about a third of the questions are such requests and
 // only their states are kept. The mind still moves through every other answer in between.
@@ -6,6 +7,7 @@
 import fs from "node:fs";
 import * as gru from "../../web/gru.js";
 import { writeReply } from "../../web/omen.js";
+import { artInput } from "../../web/art.js";
 
 const [bin, count = "2000", outFile] = process.argv.slice(2);
 const m = gru.parseModel(new Uint8Array(fs.readFileSync(bin)));
@@ -22,7 +24,8 @@ for (let i = 0; states.length < +count; i++) {
   const u = (i * 2654435761) >>> 0;
   const topic = artOnly && u % 3 === 0 ? art[(u >>> 8) % 3] : u % m.router.topics;
   const r = writeReply(m, rec, mind, topic);
-  if (!artOnly || art.includes(topic)) states.push({ topic, label: m.router.labels[topic], text: r.text.slice(0, 60), h: Array.from(r.h) });
+  // The art heads read the mind the question finds, with the slot noise the program adds, before Omen writes.
+  if (!artOnly || art.includes(topic)) states.push({ topic, label: m.router.labels[topic], text: r.text.slice(0, 60), h: Array.from(artOnly ? artInput(mind, rec.slot, rec.index) : r.h) });
   mind = r.h;
   // Now and then the mind is fresh, as after a new model.
   if (i % 97 === 96) mind = new Int8Array(m.H);

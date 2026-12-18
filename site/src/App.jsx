@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LuActivity, LuBlocks, LuBrainCircuit, LuCircleCheck, LuCircleX, LuCpu, LuDatabase, LuRadio, LuRoute, LuScale, LuScanSearch, LuMessageSquare } from 'react-icons/lu';
 import Orb, { orb } from './components/Orb.jsx';
-import { useConfig, useLive, useProgramFeed, explorer, ask, recomputeFromLogs, findEvidenceSig, loadModel, loadArt } from './lib/chain.js';
+import { useConfig, useLive, useProgramFeed, useJournal, useGallery, explorer, ask, recomputeFromLogs, findEvidenceSig, loadModel, loadArt } from './lib/chain.js';
+import { WalletPicker, WalletChip } from './components/Wallet.jsx';
 import ArtPanel, { primeAudio } from './components/Art.jsx';
+import Journal from './components/Journal.jsx';
 import { site } from './site.js';
-import { replyAddress, b58decode, b58encode } from '../../web/omen.js';
+import { replyAddress, b58decode, b58encode, journal as J } from '../../web/omen.js';
 
 // Drawing and singing have their own prompts, since only a question heard as a request to draw or sing makes art.
-const SUGGESTIONS = ['What slot is it', 'Who are you', 'Draw me something', 'Sing me a song', 'How do you work', 'What time is it'];
+const SUGGESTIONS = ['Who are you', 'Draw me something', 'Sing me a song', 'How do you work', 'How are you'];
 const TX_LIMIT = 1_400_000;
 // The heaviest step measured on chain, shown until a live step arrives.
 const MEASURED_STEP_CU = 1_213_413;
@@ -19,6 +21,8 @@ export default function App() {
   const { cfg, error } = useConfig();
   const live = useLive(cfg);
   const feed = useProgramFeed(cfg);
+  const journal = useJournal(cfg, feed);
+  const gallery = useGallery(cfg);
   const [model, setModel] = useState(null);
   const [art, setArt] = useState(null);
   const [last, setLast] = useState(null);
@@ -50,31 +54,40 @@ export default function App() {
     if (!busyRef.current && live.mind?.h) orb.state(live.mind.h);
   }, [live.mind]);
 
+  // The sphere moves with the mood of Omen's latest entry while it is idle.
+  const mood = journal?.lastMood != null ? J.MOODS[journal.lastMood] : null;
+  useEffect(() => {
+    if (mood) orb.mood(mood);
+  }, [mood]);
+
   const stepCu = useMemo(() => {
     for (const t of feed.txs) if (t.cu && t.events.some((e) => e.kind === 'write')) return t.cu;
     return null;
   }, [feed.txs]);
 
-  useReveal();
+  // The journal shows once its first entry is read, so its parts are watched from then.
+  useReveal(!!journal?.entries.length);
 
   return (
     <div className="page">
-      <Top cfg={cfg} slot={live.slot} />
+      <Top cfg={cfg} hasJournal={!!journal?.entries.length} />
       <section className="hero" id="top">
         <Orb className="hero-orb" fit={slotRef} />
-        <Talk cfg={cfg} error={error} feed={feed} live={live} art={art} busyRef={busyRef} slotRef={slotRef} onDone={setLast} />
+        <Talk cfg={cfg} error={error} feed={feed} live={live} mood={mood} gallery={gallery} art={art} busyRef={busyRef} slotRef={slotRef} onDone={setLast} />
       </section>
+      <Journal cfg={cfg} j={journal} art={art} />
       <Clm />
       <Specs cfg={cfg} live={live} model={model} art={art} stepCu={stepCu} last={last} />
-      <Footer />
+      <Footer cfg={cfg} slot={live.slot} />
+      <WalletPicker />
     </div>
   );
 }
 
 // Sections fade in as they reach the screen. Content stays visible if this never runs.
-function useReveal() {
+function useReveal(more) {
   useEffect(() => {
-    const els = document.querySelectorAll('.reveal');
+    const els = document.querySelectorAll('.reveal:not(.in)');
     if (!('IntersectionObserver' in window)) {
       els.forEach((e) => e.classList.add('in'));
       return undefined;
@@ -91,10 +104,29 @@ function useReveal() {
     );
     els.forEach((e) => io.observe(e));
     return () => io.disconnect();
-  }, []);
+  }, [more]);
 }
 
-function Top({ cfg, slot }) {
+function Top({ cfg, hasJournal }) {
+  const [menu, setMenu] = useState(false);
+  const links = [hasJournal && ['#journal', 'Journal'], ['#specs', 'Specs'], site.github && [site.github, 'GitHub']].filter(Boolean);
+  // The phone menu closes on a link, on Escape and on a tap anywhere else.
+  useEffect(() => {
+    if (!menu) return undefined;
+    const onKey = (e) => e.key === 'Escape' && setMenu(false);
+    const onDown = (e) => !e.target.closest('.top') && setMenu(false);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [menu]);
+  const link = ([href, label]) => (
+    <a key={label} href={href} onClick={() => setMenu(false)} {...(href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})}>
+      {label}
+    </a>
+  );
   return (
     <header className="top">
       <div className="brand">
@@ -109,14 +141,18 @@ function Top({ cfg, slot }) {
         </a>
       </div>
       <nav className="top-nav" aria-label="Sections">
-        <a href="#clm">What is a CLM</a>
-        <a href="#specs">Specs</a>
+        {links.map(link)}
       </nav>
-      <div className="readout">
-        <span className="readout-dot" aria-hidden="true" />
-        <span>{cfg ? cap(cfg.cluster) : 'Connecting'}</span>
-        <span className="readout-num">{slot ? `Slot ${fmt(slot)}` : ''}</span>
-      </div>
+      {cfg?.gallery && <WalletChip />}
+      <button type="button" className={`menu-btn ${menu ? 'is-open' : ''}`} onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-controls="menu" aria-label={menu ? 'Close menu' : 'Open menu'}>
+        <span />
+        <span />
+      </button>
+      {menu && (
+        <nav id="menu" className="menu" aria-label="Sections">
+          {links.map(link)}
+        </nav>
+      )}
     </header>
   );
 }
@@ -132,7 +168,7 @@ const STAGE_TEXT = {
   done: 'Closing the reply',
 };
 
-function Talk({ cfg, error, feed, live, art, busyRef, slotRef, onDone }) {
+function Talk({ cfg, error, feed, live, mood, gallery, art, busyRef, slotRef, onDone }) {
   const [q, setQ] = useState('');
   const [cur, setCur] = useState(null);
   const [done, setDone] = useState(null);
@@ -144,6 +180,7 @@ function Talk({ cfg, error, feed, live, art, busyRef, slotRef, onDone }) {
 
   const show = useShow(cur ?? done, feed);
   const text = useMemo(() => mergeText(cur ?? done, show), [cur, done, show]);
+  const said = text.parts.map((p) => p.s).join('');
 
   useEffect(() => {
     if (!cur) return;
@@ -209,7 +246,7 @@ function Talk({ cfg, error, feed, live, art, busyRef, slotRef, onDone }) {
 
       <div className="orb-slot" ref={slotRef} aria-hidden="true" />
 
-      <div className="side">{ex ? <Stage show={show} busy={!!cur} /> : <MindList cfg={cfg} live={live} />}</div>
+      <div className="side">{ex ? <Stage show={show} busy={!!cur} /> : <MindList cfg={cfg} live={live} mood={mood} gallery={gallery} />}</div>
 
       {/* Both regions keep their size from the first paint, so nothing moves when Omen answers. */}
       <div className="console">
@@ -233,9 +270,9 @@ function Talk({ cfg, error, feed, live, art, busyRef, slotRef, onDone }) {
           ) : err || error ? (
             <p className="warn">{err || 'Omen cannot be reached right now. Try again in a moment.'}</p>
           ) : (
-            <p className="screen-empty">Ask Omen a question and its answer will appear here.</p>
+            <p className="screen-empty">Ask Omen a question and his answer will appear here.</p>
           )}
-          <ArtPanel art={art} ex={ex} show={show} live={!!cur} said={text.parts.map((x) => x.s).join('')} />
+          <ArtPanel cfg={cfg} check={ex === done ? check : null} art={art} ex={ex} show={show} live={!!cur} said={said} />
         </div>
         <div className="controls">
           <form
@@ -323,7 +360,7 @@ function useAppView() {
 // What the program has said about one reply so far, from the live log feed.
 function useShow(ex, feed) {
   return useMemo(() => {
-    const out = { stage: 'sending', txs: [], writes: [], lives: [], weighed: null, heard: null, chain: null, top: null, draw: new Map(), sung: 0, written: false };
+    const out = { stage: 'sending', txs: [], writes: [], lives: [], weighed: null, heard: null, chain: null, top: null, draw: new Map(), sung: 0 };
     if (!ex || ex.index == null) return out;
     const mine = feed.txs.filter((t) => t.index === ex.index && !t.err).sort((a, b) => a.slot - b.slot || a.at - b.at);
     out.txs = mine;
@@ -337,16 +374,16 @@ function useShow(ex, feed) {
           if (!out.lastWrite || e.pos >= out.lastWrite.pos) out.lastWrite = e;
         }
         if (e.kind === 'live') out.lives.push(e);
-        if (e.kind === 'written') out.written = true;
         if (e.kind === 'draw') out.draw.set(e.row, e.px);
         if (e.kind === 'sing') out.sung = Math.max(out.sung, e.pos + 1);
       }
     }
     out.top = out.lastWrite?.top ?? null;
+    // Omen draws and sings first, then writes.
     if (out.heard) out.stage = 'heard';
-    if (out.writes.length || ex.reply?.len) out.stage = 'writing';
-    if (out.written || out.draw.size || ex.reply?.phase === 3) out.stage = 'drawing';
+    if (out.draw.size || ex.reply?.phase === 3) out.stage = 'drawing';
     if (out.sung || ex.reply?.phase === 4) out.stage = 'singing';
+    if (out.writes.length || ex.reply?.len || (ex.reply?.art && ex.reply.phase === 1)) out.stage = 'writing';
     if (ex.reply?.phase === 2 || ex.endedAt) out.stage = 'done';
     return out;
   }, [ex, feed.txs]);
@@ -376,7 +413,7 @@ function mergeText(ex, show) {
   return { parts: joined };
 }
 
-function MindList({ cfg, live }) {
+function MindList({ cfg, live, mood, gallery }) {
   const mind = live.mind;
   return (
     <div className="list">
@@ -394,6 +431,24 @@ function MindList({ cfg, live }) {
           <dt>Age</dt>
           <dd>{mind && live.slot ? `${fmt(live.slot - mind.birthSlot)} slots` : ''}</dd>
         </div>
+        {mood && (
+          <div>
+            <dt>Mood</dt>
+            <dd>
+              <a href="#journal" className="mood-link">{cap(mood.toLowerCase())}</a>
+            </dd>
+          </div>
+        )}
+        {gallery && (
+          <div>
+            <dt>Collection</dt>
+            <dd>
+              <a className="mood-link" href={explorer(cfg, 'address', gallery.collection)} target="_blank" rel="noreferrer">
+                {gallery.minted === 0 ? 'None minted yet' : plural(gallery.minted, 'piece')}
+              </a>
+            </dd>
+          </div>
+        )}
       </dl>
       {cfg && (
         <a className="link list-link" href={explorer(cfg, 'address', cfg.mind)} target="_blank" rel="noreferrer">
@@ -530,7 +585,7 @@ function After({ cfg, done, check, txs }) {
 
 const CLM_POINTS = [
   { icon: LuBlocks, title: 'Runs on chain', text: "Omen's weights are stored in a Solana account, and the network runs them directly." },
-  { icon: LuScale, title: 'Agreed by consensus', text: 'Every validator that runs Omen reaches the same answer, so its output is settled like any other transaction.' },
+  { icon: LuScale, title: 'Agreed by consensus', text: 'Every validator that runs Omen reaches the same answer, so his output is settled like any other transaction.' },
   { icon: LuRadio, title: 'Reads the chain', text: 'Omen reads live data from Solana while it responds, so it can tell you what is happening on the network right now.' },
   { icon: LuScanSearch, title: 'Open to checking', text: 'The reasoning behind every answer is kept in the transaction logs, open for anyone to inspect.' },
 ];
@@ -588,7 +643,7 @@ function Specs({ cfg, live, model, art, stepCu, last }) {
   const lps = cfg?.lettersPerStep ?? 1;
   const cu = stepCu ?? MEASURED_STEP_CU;
   return (
-    <Section id="specs" kicker="Specs" title="All of Omen lives on-chain" intro="Its weights, memory and program are Solana accounts that anyone can open in the explorer.">
+    <Section id="specs" kicker="Specs" title="All of Omen lives on-chain" intro="His weights, memory and program are Solana accounts that anyone can open in the explorer.">
       <div className="specs">
         <Spec icon={LuBrainCircuit} value={p ? fmt(p.total) : ''} label="Parameters">
           {p && (
@@ -725,7 +780,7 @@ function Verify({ cfg, live, last }) {
       <div className="verify-head">
         <div>
           <p className="box-title">Verify it yourself</p>
-          <p className="box-text">Your browser loads Omen's on-chain weights and rebuilds its last answer from the transaction logs.</p>
+          <p className="box-text">Your browser loads Omen's on-chain weights and rebuilds his last answer from the transaction logs.</p>
         </div>
         <button type="button" className="btn" onClick={run} disabled={!cfg || st.status === 'running'}>
           {st.status === 'running' ? 'Verifying' : 'Run verification'}
@@ -802,17 +857,29 @@ function Addr({ cfg, id }) {
   );
 }
 
-function Footer() {
+function Footer({ cfg, slot }) {
   return (
     <footer className="foot">
       <div className="wrap foot-in">
         <p>Omen has no token. Any token using its name is unrelated.</p>
-        {site.showCreator && (
-          <a href={site.creator.url} target="_blank" rel="noreferrer" className="foot-brand">
-            <img src="/assets/al_logo.png" alt="" />
-            Created by {site.creator.name}
-          </a>
-        )}
+        <div className="foot-links">
+          <span className="readout">
+            <span className="readout-dot" aria-hidden="true" />
+            <span>{cfg ? cap(cfg.cluster) : 'Connecting'}</span>
+            {slot ? <span className="readout-num">Slot {fmt(slot)}</span> : null}
+          </span>
+          {site.github && (
+            <a href={site.github} target="_blank" rel="noreferrer" className="foot-link">
+              GitHub
+            </a>
+          )}
+          {site.showCreator && (
+            <a href={site.creator.url} target="_blank" rel="noreferrer" className="foot-brand">
+              <img src="/assets/al_logo.png" alt="" />
+              Created by {site.creator.name}
+            </a>
+          )}
+        </div>
       </div>
     </footer>
   );

@@ -8,6 +8,8 @@ crate-type = ["cdylib", "lib"]
 
 [features]
 no-entrypoint = []
+# Local validator tests only: journal entries may open a minute apart. Never deploy a build with it.
+local-short-gap = []
 
 [dependencies]
 solana-program = "2"

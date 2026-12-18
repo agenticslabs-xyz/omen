@@ -6,6 +6,16 @@
 //!   weights i8 [buckets][topics], bias i32 [topics], start states i8 [topics][H], labels [topics][32] ASCII
 
 pub const LABEL: usize = 32;
+/// A run of letters and digits this long is an address. The router reads it as the word ADDRESS.
+pub const ADDRESS_RUN: usize = 32;
+
+/// What a topic is for, from its label: a question, reading an address ("READ ...") or a journal mood ("MOOD ...").
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Ask,
+    Read,
+    Mood,
+}
 
 pub struct Router<'a> {
     pub buckets: usize,
@@ -59,11 +69,30 @@ impl<'a> Router<'a> {
         *n += 1;
     }
 
+    pub fn kind(&self, topic: usize) -> Kind {
+        let l = &self.labels[topic * LABEL..topic * LABEL + LABEL];
+        if l.starts_with(b"READ ") {
+            Kind::Read
+        } else if l.starts_with(b"MOOD ") {
+            Kind::Mood
+        } else {
+            Kind::Ask
+        }
+    }
+
+    /// The topic with this label, if there is one.
+    pub fn find(&self, label: &[u8]) -> Option<usize> {
+        (0..self.topics).find(|&t| self.label(t).as_bytes() == label)
+    }
+
     /// Scores every topic for the question. Returns (topic, lead of the best over the next best).
-    /// Upper case, anything but A-Z and 0-9 splits words. Each word adds itself and the 3 and 4 letter pieces
-    /// of "<word>". The best topic wins if it leads by at least `margin`; otherwise, or for a question with no
-    /// words at all, the unknown topic wins.
-    pub fn classify(&self, q: &[u8], z: &mut [i32]) -> (usize, i64) {
+    /// Upper case, anything but A-Z and 0-9 splits words. A word of ADDRESS_RUN or more characters is read as
+    /// ADDRESS. Each word adds itself and the 3 and 4 letter pieces of "<word>".
+    /// Only topics of one kind compete: READ topics when the program read an address in the question (`subject`),
+    /// question topics otherwise. With an address the best READ topic always wins. Otherwise the best topic wins if
+    /// it leads by at least `margin`, and if it does not, or for a question with no words at all, the unknown
+    /// topic wins.
+    pub fn classify(&self, q: &[u8], z: &mut [i32], subject: bool) -> (usize, i64) {
         for (c, s) in z.iter_mut().enumerate().take(self.topics) {
             *s = i32::from_le_bytes([self.b[4 * c], self.b[4 * c + 1], self.b[4 * c + 2], self.b[4 * c + 3]]);
         }
@@ -82,6 +111,10 @@ impl<'a> Router<'a> {
             if len == 0 {
                 continue;
             }
+            if len >= ADDRESS_RUN {
+                word[1..8].copy_from_slice(b"ADDRESS");
+                len = 7;
+            }
             let w = &word[1..1 + len];
             self.add(z, w.iter().fold(fnv(FNV0, b'W'), |h, &c| fnv(h, c)), &mut n);
             word[0] = b'<';
@@ -96,20 +129,26 @@ impl<'a> Router<'a> {
             }
             len = 0;
         }
-        let t = self.topics;
-        let mut best = 0;
-        for c in 1..t {
-            if z[c] > z[best] {
+        let want = if subject { Kind::Read } else { Kind::Ask };
+        let mut best = usize::MAX;
+        let mut second = usize::MAX;
+        for c in 0..self.topics {
+            if self.kind(c) == want && (best == usize::MAX || z[c] > z[best]) {
                 best = c;
             }
         }
-        let mut second = if best == 0 { 1 } else { 0 };
-        for c in 0..t {
-            if c != best && z[c] > z[second] {
+        for c in 0..self.topics {
+            if self.kind(c) == want && c != best && (second == usize::MAX || z[c] > z[second]) {
                 second = c;
             }
         }
-        let lead = z[best] as i64 - z[second] as i64;
+        if best == usize::MAX {
+            return (self.unknown, 0);
+        }
+        let lead = if second == usize::MAX { i64::MAX } else { z[best] as i64 - z[second] as i64 };
+        if subject {
+            return (best, lead);
+        }
         (if n > 0 && lead >= self.margin { best } else { self.unknown }, lead)
     }
 

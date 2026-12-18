@@ -1,12 +1,15 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { orb } from './Orb.jsx';
+import FlipCard, { CardBack } from './FlipCard.jsx';
+import { explorer, short, canMint, mint } from '../lib/chain.js';
+import { mintedFor } from '../lib/claim.js';
+import { pickWallet, useWallet } from '../lib/wallet.js';
 import { melody } from '../../../web/art.js';
 
 const SIZE = 32;
 // The sphere's colours, purple through blue to cyan.
 const PURPLE = [140, 92, 250], BLUE = [59, 115, 250], CYAN = [33, 212, 237];
-const NOTE_NAMES = ['C', 'C sharp', 'D', 'E flat', 'E', 'F', 'F sharp', 'G', 'A flat', 'A', 'B flat', 'B'];
 const EIGHTH = 0.16; // seconds, about the pace of a reel
 const RANGE = 24; // the song's notes run from a fourth below the key to two octaves above that
 const HOME = 5; // the key note's place in that range, and again an octave up
@@ -78,7 +81,7 @@ function play(tune, onNote, onEnd) {
 // The picture as dots: each dot's size and light come from its brightness, its colour from its colour value.
 // Rows fade in as they arrive. Rows not drawn yet show as faint points, so the space is there from the start.
 // With instant, rows already drawn when it first shows appear at once.
-function Dots({ px, known, instant }) {
+export function Dots({ px, known, instant, className = '' }) {
   const ref = useRef(null);
   const at = useRef(new Float64Array(SIZE));
   const first = useRef(true);
@@ -138,7 +141,7 @@ function Dots({ px, known, instant }) {
       ro.disconnect();
     };
   }, [px, known, instant]);
-  return <canvas ref={ref} className="art-canvas" aria-hidden="true" />;
+  return <canvas ref={ref} className={`art-canvas ${className}`} aria-hidden="true" />;
 }
 
 // ---- song ----
@@ -296,6 +299,83 @@ function Bars({ art, song, at }) {
 
 // ---- the art screen ----
 
+const fmt = (n) => Number(n).toLocaleString('en-US');
+
+// Minting a finished piece to the visitor's wallet. Only the browser that asked holds the claim key, so the button
+// shows for its own art only, once the reply has closed and the art is kept in the gallery. Without a wallet it
+// opens the picker first.
+function useMint(cfg, ex, ready) {
+  const { account } = useWallet();
+  const [state, setState] = useState({ step: 'idle' });
+  const index = ex?.index;
+  useEffect(() => {
+    const done = cfg && index != null ? mintedFor(cfg.mind, index) : null;
+    setState(done ? { step: 'done', ...done } : { step: 'idle' });
+  }, [cfg, index]);
+  const able = ready && cfg && index != null && canMint(cfg, index);
+  const go = async () => {
+    try {
+      setState({ step: 'connect' });
+      const acc = account || (await pickWallet());
+      if (!acc) return setState({ step: 'idle' });
+      setState({ step: 'minting' });
+      const v = await mint(cfg, index, acc.address);
+      setState({ step: 'done', ...v });
+    } catch (e) {
+      setState({ step: 'error', error: e.message });
+    }
+  };
+  return { ...state, able, go, account };
+}
+
+function MintButton({ m }) {
+  if (!m.able || m.step === 'done') return null;
+  const busy = m.step === 'connect' || m.step === 'minting';
+  return (
+    <button type="button" className="art-play is-big is-mint" onClick={m.go} disabled={busy}>
+      {m.step === 'minting' ? 'Minting' : m.step === 'connect' ? 'Connecting' : 'Mint'}
+    </button>
+  );
+}
+
+// What the row says about minting: an offer, the result or what went wrong.
+function MintNote({ cfg, m }) {
+  if (m.step === 'done')
+    return (
+      <span className="art-view-status is-minted">
+        Minted as{' '}
+        <a className="link" href={explorer(cfg, 'address', m.piece)} target="_blank" rel="noreferrer">
+          {m.name}
+        </a>
+      </span>
+    );
+  if (m.step === 'error') return <span className="art-view-status bad">{m.error}</span>;
+  if (!m.able) return null;
+  if (m.step === 'minting') return <span className="art-view-status">Adding it to Omen's collection</span>;
+  return <span className="art-view-status">Keep it as an NFT</span>;
+}
+
+// The back of a finished picture: its name and how the chain made it, with the browser's check of the answer.
+function PictureBack({ cfg, check, ex, a, minted }) {
+  const r = ex.reply;
+  const link = (kind, id, text) => (cfg ? <a className="link" href={explorer(cfg, kind, id)} target="_blank" rel="noreferrer">{text}</a> : text);
+  const verdict = !check || check.status === 'running' ? 'Checking' : check.status === 'error' ? 'Unavailable' : check.match ? 'Matches the weights' : 'Does not match';
+  return (
+    <CardBack
+      title="Picture on chain"
+      rows={[
+        ['Name', a.picName || 'Unnamed'],
+        ['Drawn', `${SIZE} by ${SIZE} dots in ${SIZE / 8} transactions`],
+        ...(a.sings ? [['Song', a.songName || 'Unnamed']] : []),
+        ['Reply', r ? <>#{fmt(r.index + 1)} in slot {link('block', r.slot, fmt(r.slot))}</> : null],
+        ['Evidence', check?.sig ? link('tx', check.sig, short(check.sig, 6)) : null],
+        ['Recomputed here', verdict],
+        ['Minted as', minted ? link('address', minted.piece, minted.name) : null],
+      ]}
+    />
+  );
+}
+
 // Moves a box between another box's rectangle and where it sits now, by transform only.
 function flip(el, from, reverse) {
   const to = el.getBoundingClientRect();
@@ -309,11 +389,12 @@ function flip(el, from, reverse) {
 }
 
 // The answer's picture or song on its own screen. It grows out of the small one in the answer and folds back into it.
-function View({ ex, said, art, a, px, known, status, label, complete, playing, at, toggle, thumb, onClose }) {
+function View({ cfg, check, ex, said, art, a, px, known, status, complete, live, playing, at, toggle, thumb, onClose }) {
+  const m = useMint(cfg, ex, complete && !live);
   const root = useRef(null), veil = useRef(null), asked = useRef(null), sheet = useRef(null), main = useRef(null), close = useRef(null), sphere = useRef(null), perch = useRef(null);
   const leaving = useRef(false);
   // What grows out of the small preview: the picture or square score showing at this size, or the melody's card.
-  const card = () => [...main.current.querySelectorAll('.art-canvas')].find((e) => e.offsetWidth) || main.current;
+  const card = () => main.current.querySelector('.flip-card') || [...main.current.querySelectorAll('.art-canvas')].find((e) => e.offsetWidth) || main.current;
   useLayoutEffect(() => {
     // Omen's sphere comes along, small above the picture or melody, and pulses as letters, rows and notes land.
     // It is drawn smaller than its space so a pulse can bloom without touching the picture.
@@ -355,7 +436,14 @@ function View({ ex, said, art, a, px, known, status, label, complete, playing, a
         <p className="art-view-asked" ref={asked}>{ex.query}</p>
         <div className="art-view-orb" ref={perch} />
         <div className="art-main" ref={main}>
-          {a.draws ? (
+          {a.draws && complete ? (
+            <FlipCard
+              label={`Turn over ${a.picName || 'the picture'}`}
+              backLabel="Show the picture"
+              front={<Dots px={px} known={known} instant />}
+              back={<PictureBack cfg={cfg} check={check} ex={ex} a={a} minted={m.step === 'done' ? m : null} />}
+            />
+          ) : a.draws ? (
             <Dots px={px} known={known} instant />
           ) : (
             <>
@@ -367,6 +455,11 @@ function View({ ex, said, art, a, px, known, status, label, complete, playing, a
           )}
         </div>
         <div className="art-sheet" ref={sheet}>
+          {/* The names Omen gave its art, once it has made it. The lines are there from the start, so nothing moves. */}
+          <div className={`art-view-names ${a.draws && a.sings ? 'is-two' : ''}`}>
+            {a.draws && <p className={`art-view-name ${a.picName ? 'in' : ''}`}>{a.picName}</p>}
+            {a.sings && <p className={`art-view-name ${a.draws ? 'is-second' : ''} ${a.songName ? 'in' : ''}`}>{a.songName}</p>}
+          </div>
           {a.draws && a.sings && (
             <div className="art-sheet-roll">
               <Signal art={art} song={a} at={playing ? at : -1} live={!complete} />
@@ -378,10 +471,11 @@ function View({ ex, said, art, a, px, known, status, label, complete, playing, a
               <button type="button" className="art-play is-big" onClick={toggle} aria-pressed={playing}>
                 {playing ? 'Stop' : 'Play song'}
               </button>
-            ) : (
+            ) : !complete || status ? (
               <span className="art-view-status">{status}</span>
-            )}
-            <span className="art-view-key">{label}</span>
+            ) : null}
+            <MintButton m={m} />
+            <span className="art-view-key">{a.sings && complete && status ? <span className="art-view-status">{status}</span> : <MintNote cfg={cfg} m={m} />}</span>
             <button type="button" className="art-play is-big is-quiet" ref={close} onClick={leave}>
               Close
             </button>
@@ -394,7 +488,7 @@ function View({ ex, said, art, a, px, known, status, label, complete, playing, a
 }
 
 // The art of an answer that asked for it: a small picture or melody beside the text, and its own screen.
-export default function ArtPanel({ art, ex, show, live, said }) {
+export default function ArtPanel({ cfg, check, art, ex, show, live, said }) {
   const a = ex?.reply?.art;
   const sng = art?.art?.sng;
   const [playing, setPlaying] = useState(false);
@@ -451,16 +545,14 @@ export default function ArtPanel({ art, ex, show, live, said }) {
   }, [tune, open, ex?.startedAt]);
 
   if (!a || !sng) return null;
-  const label = a.sings && a.sung > 0 ? `${NOTE_NAMES[a.tonic % 12]} ${sng.labels[a.mode].toLowerCase()}` : '';
-  const status = complete
-    ? a.draws ? '32 by 32 dots' : ''
-    : show.stage === 'drawing' ? `Drawing row ${Math.min(SIZE, Math.max(a.rows, show.draw.size))} of ${SIZE}`
-    : show.stage === 'singing' ? `Singing note ${a.sung} of ${sng.steps}`
-    : 'Writing the answer';
-  const short = !complete ? (show.stage === 'drawing' ? 'Drawing' : show.stage === 'singing' ? 'Singing' : '') : '';
+  // Omen draws and sings first, names what it made, then writes about it.
+  const status = !complete
+    ? show.stage === 'singing' || (a.sings && !a.draws) ? `Singing note ${a.sung} of ${sng.steps}` : `Drawing row ${Math.min(SIZE, Math.max(a.rows, show.draw.size))} of ${SIZE}`
+    : live ? 'Writing' : '';
+  const short = !complete ? (a.draws && a.rows < SIZE ? 'Drawing' : 'Singing') : '';
   return (
-    <div className={`art is-on ${complete ? 'is-ready' : ''}`}>
-      <button type="button" className={`art-thumb ${a.draws ? '' : 'is-song'}`} ref={thumb} onClick={() => setOpen(true)} aria-label={a.draws ? 'Open the picture' : 'Open the song'} key={ex.startedAt}>
+    <div className={`art is-on ${complete && !live ? 'is-ready' : ''}`}>
+      <button type="button" className={`art-thumb ${a.draws ? '' : 'is-song'}`} ref={thumb} onClick={() => setOpen(true)} aria-label={(a.draws ? a.picName : a.songName) || (a.draws ? 'Open the picture' : 'Open the song')} title={(a.draws ? a.picName : a.songName) || undefined} key={ex.startedAt}>
         {a.draws ? <Dots px={px} known={known} /> : <span className="art-canvas art-mini"><Bars art={art} song={a} at={playing ? at : -1} /></span>}
       </button>
       <div className="art-row">
@@ -477,7 +569,7 @@ export default function ArtPanel({ art, ex, show, live, said }) {
         )}
       </div>
       {open && (
-        <View ex={ex} said={said} art={art} a={a} px={px} known={known} status={status} label={label} complete={complete} playing={playing} at={at} toggle={toggle} thumb={thumb} onClose={() => setOpen(false)} />
+        <View cfg={cfg} check={check} ex={ex} said={said} art={art} a={a} px={px} known={known} status={status} complete={complete} live={live} playing={playing} at={at} toggle={toggle} thumb={thumb} onClose={() => setOpen(false)} />
       )}
     </div>
   );

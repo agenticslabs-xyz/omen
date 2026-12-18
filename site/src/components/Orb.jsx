@@ -14,6 +14,7 @@ export const orb = {
   flash: () => orb.emit('flash'), // a live chain value was read
   think: (level) => orb.emit('think', level), // 0 idle, 1 hearing, 2 writing
   state: (h) => orb.emit('state', h), // Omen's hidden state, Int8Array
+  mood: (name) => orb.emit('mood', name), // the mood of Omen's latest journal entry, such as 'QUIET'
   fit: () => orb.emit('fit'), // the layout around the sphere changed
   // Another screen takes the sphere: it moves into host and sits behind rect(), at scale times its size.
   borrow: (host, rect, scale) => orb.emit('borrow', { host, rect, scale }),
@@ -23,6 +24,11 @@ export const orb = {
 };
 
 const GROUPS = 64;
+// How each journal mood moves the sphere while it is idle: the pace of its motion and how much it glows.
+const MOODS = {
+  'BRAND NEW': [1.05, 0.1], INSPIRED: [1.35, 0.12], BUSY: [1.3, 0.1], HAPPY: [1.15, 0.1], CURIOUS: [1.1, 0.08],
+  CALM: [0.8, 0.04], QUIET: [0.6, 0], THOUGHTFUL: [0.7, 0.03], LONELY: [0.5, 0.02],
+};
 
 const NOISE = /* glsl */ `
 vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;}
@@ -333,6 +339,7 @@ export default function Orb({ className = '', fit }) {
 
     // Events from the page.
     let pulse = 0, flash = 0, think = 0, thinkTarget = 0;
+    let pace = 1, paceTarget = 1, glowBase = 0, glowTarget = 0;
     // The sphere's canvas lives in el, or in a borrowing screen's host while that screen is open.
     let box = el, lend = null;
     // On a move the sphere starts where it was on screen, at the size it was, and glides to its new place.
@@ -361,6 +368,7 @@ export default function Orb({ className = '', fit }) {
       if (kind === 'flash') flash = 1;
       if (kind === 'fit') resize();
       if (kind === 'think') thinkTarget = v;
+      if (kind === 'mood') [paceTarget, glowTarget] = MOODS[v] ?? [1, 0];
       if (kind === 'borrow') {
         lend = v;
         move(v.host);
@@ -393,6 +401,8 @@ export default function Orb({ className = '', fit }) {
       if (lend || fit?.current || Math.abs(at.dx) + Math.abs(at.dy) > 0.5) camera.setViewOffset(W, H, -at.dx, -at.dy, W, H);
       else camera.clearViewOffset();
       camera.position.z = at.z;
+      // A small sphere on a tall screen puts the camera far back. The far plane follows it, or the sphere is cut off.
+      camera.far = Math.max(50, at.z + 12);
       camera.updateProjectionMatrix();
     };
     const resize = () => {
@@ -433,7 +443,11 @@ export default function Orb({ className = '', fit }) {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (!visible || document.hidden) return;
-      const speed = still ? 0.15 : 1;
+      // The mood only shows while the sphere is idle in the hero. Answering and the art screen run at the usual pace.
+      const idle = !lend && thinkTarget === 0;
+      pace += ((idle ? paceTarget : 1) - pace) * Math.min(1, dt * 0.8);
+      glowBase += ((idle ? glowTarget : 0) - glowBase) * Math.min(1, dt * 0.8);
+      const speed = still ? 0.15 : pace;
       uniforms.uTime.value += dt * speed;
       if (intro < INTRO) {
         intro = Math.min(INTRO, intro + dt);
@@ -450,7 +464,7 @@ export default function Orb({ className = '', fit }) {
       pointerAmt += ((pointerOn ? 1 : 0) - pointerAmt) * Math.min(1, dt * 4);
       uniforms.uPulse.value = still ? pulse * 0.3 : pulse;
       uniforms.uFlash.value = flash;
-      uniforms.uThink.value = think;
+      uniforms.uThink.value = Math.max(think, glowBase);
       uniforms.uPointerAmt.value = pointerAmt;
       const st = uniforms.uState.value;
       for (let g = 0; g < GROUPS; g++) st[g] += (target[g] - st[g]) * Math.min(1, dt * 3);

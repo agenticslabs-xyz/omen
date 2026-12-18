@@ -7,7 +7,8 @@ const post = async (path, body) => (await fetch(`${R}${path}`, { method: "POST",
 const cfg = await (await fetch(`${R}/config`)).json();
 const rpc = new Rpc(cfg.rpc);
 const t0 = Date.now();
-const a = await post("/ask", { q });
+// CLAIM=<pubkey> asks the way the site does for art, so the reply can be minted with that key.
+const a = await post("/ask", process.env.CLAIM ? { q, claim: process.env.CLAIM } : { q });
 if (a.error) { console.log("ask failed", a); process.exit(1); }
 console.log(`> ${q}  (reply #${a.index} ${a.reply})`);
 const m = omen.parseModelAccount((await rpc.getAccount(cfg.model)).data).model;
@@ -26,7 +27,10 @@ for (const s of absorbs) {
   const tx = await rpc.call("getTransaction", [s, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]).catch(() => null);
   if (tx && !tx.meta.err) { ev = omen.parseEvidence(tx.meta.logMessages); sig = s; break; }
 }
-const ref = ev && omen.referenceReply(m, ev);
+// Art is made before the text and the text can say its names, so an art reply is checked with the art account.
+const art = ev?.art ? omen.parseModelAccount((await rpc.getAccount(ev.art.account)).data).art : null;
+const ref = ev && omen.referenceReply(m, ev, art, cfg.program);
+if (art) console.log(`\nart checks out ${omen.checkArt(art, ev).ok}, picture ${JSON.stringify(ev.art.picName)}, song ${JSON.stringify(ev.art.songName)}`);
 console.log(`\nheard ${ref && m.router.labels[ref.topic]}, raw ${JSON.stringify(ref?.raw)}`);
 console.log(`${ev?.text.length} letters, ${steps} step transactions, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 console.log(`absorb ${sig}\nclosed ${!(await rpc.getAccount(a.reply))}, evidence matches account text ${ev?.text === r?.text}, recomputed from logs matches ${ref?.text === ev?.text}`);

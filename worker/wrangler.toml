@@ -3,9 +3,9 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 
 # Local settings. For devnet, change these and put RELAYER_KEY in a secret (wrangler secret put RELAYER_KEY).
-# Closes abandoned replies and returns their rent.
+# Every minute: keeps Omen's journal moving. Every 30 minutes it also closes abandoned replies and returns their rent.
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["* * * * *"]
 
 [vars]
 CLUSTER = "localnet"
@@ -27,6 +27,11 @@ name = "STEP_LIMIT"
 namespace_id = "7002"
 simple = { limit = 150, period = 60 }
 
+[[ratelimits]]
+name = "MINT_LIMIT"
+namespace_id = "7003"
+simple = { limit = 4, period = 60 }
+
 # Devnet. Run locally with: npx wrangler dev --env devnet (key in .dev.vars.devnet).
 # RELAYER_KEY and RPC_URL are secrets: .dev.vars.devnet locally, and when deployed
 #   wrangler secret put RELAYER_KEY --env devnet
@@ -42,6 +47,7 @@ assets = { directory = "../site/dist" }
 ratelimits = [
   { name = "ASK_LIMIT", namespace_id = "7001", simple = { limit = 4, period = 60 } },
   { name = "STEP_LIMIT", namespace_id = "7002", simple = { limit = 150, period = 60 } },
+  { name = "MINT_LIMIT", namespace_id = "7003", simple = { limit = 4, period = 60 } },
 ]
 
 [env.devnet.vars]
@@ -50,7 +56,7 @@ CLUSTER = "devnet"
 PUBLIC_RPC = "https://api.devnet.solana.com"
 PUBLIC_WS = "wss://api.devnet.solana.com"
 PROGRAM_ID = "DHcJ1q7xg6DmmsYCdCAn4udhT8eyED77evpvnxySdEMP"
-MODEL_ID = "8SHDUGboiD1jZ81xMeQouraoqng1Bnik4qVFdoJQQcbT"
-ART_ID = "9BHxkx7WK5PyYqEMppFDKQp7J7NXJp1tyBU8XXEpWXxR"
+MODEL_ID = "EPQVQbPSBLA7vpwWsHM9rpDDywHaeV2ePNALBMjKjpgF"
+ART_ID = "C83erGbKfJMNrB3kFodLZkUfiQTZcU2YYZZNZBs42t5z"
 LETTERS_PER_STEP = "2"
 ASKS_PER_HOUR = "30"
