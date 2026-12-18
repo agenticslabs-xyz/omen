@@ -49,6 +49,34 @@ function rewrite(href, from) {
   return `${REPO}/${fs.statSync(abs).isDirectory() ? "tree" : "blob"}/main/${target}` + (hash ? `#${hash}` : "");
 }
 
+// Marks each table column by the length of its longest value. Short columns, such as names, sizes and times, keep
+// their values on one line, and long ones get room to read, so a narrow screen scrolls the table instead of squeezing it.
+function fitColumns(table) {
+  const rows = [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => [...m[1].matchAll(/<(t[hd])([^>]*)>([\s\S]*?)<\/t[hd]>/g)]);
+  const longest = [];
+  for (const cells of rows) cells.forEach((c, i) => (longest[i] = Math.max(longest[i] || 0, unescape(c[3].replace(/<[^>]+>/g, "")).length)));
+  const fit = longest.map((n) => (n <= 24 ? "nw" : n > 60 ? "wide" : "mid"));
+  // On a narrow page docs.js turns a table that does not fit into stacked rows, and always does so for one whose cells
+  // hold code too long for a phone, such as an address, a hash or a JSON reply. In a table of three or more columns
+  // stacked cells show their header name with the value. In a table of two the value sits under its name and needs none,
+  // and in those code tables the value speaks for itself.
+  const labels = rows[0].map((c) => unescape(c[3].replace(/<[^>]+>/g, "")).trim());
+  const codes = [...table.matchAll(/<td[^>]*>\s*<code[^>]*>([^<]*)<\/code>\s*<\/td>/g)].map((m) => unescape(m[1]).length);
+  const stack = codes.some((n) => n > 24);
+  // A table of SHA-256 hashes stacks at every width, so each hash gets a line of its own.
+  const always = codes.some((n) => n > 60);
+  const body = table.replace(/<tr>([\s\S]*?)<\/tr>/g, (_, inner) => {
+    let i = 0;
+    const out = inner.replace(/<(t[hd])([^>]*)>/g, (m, tag, attrs) => {
+      const col = i++;
+      const label = !stack && labels.length > 2 && tag === "td" && col > 0 && labels[col] ? ` data-label="${escape(labels[col])}"` : "";
+      return fit[col] ? `<${tag}${attrs} class="${fit[col]}"${label}>` : m;
+    });
+    return `<tr>${out}</tr>`;
+  });
+  return `<div class="table"${always ? ' data-stack="always"' : stack ? " data-stack" : ""}>${body}</div>`;
+}
+
 function render(page) {
   let src = fs.readFileSync(path.join(ROOT, page.file), "utf8").replace(/\r\n/g, "\n");
   // The README's banner is for GitHub. The site has the real thing on its front page.
@@ -98,7 +126,14 @@ function render(page) {
   });
   let html = marked.parse(src);
   // Wide tables scroll inside their own box on a phone instead of widening the page.
-  html = html.replace(/<table>/g, '<div class="table"><table>').replace(/<\/table>/g, "</table></div>");
+  // Short inline code stays on one line. Long paths and commands may wrap in text, and hashes and addresses are set
+  // a little smaller. Inside tables, code never wraps.
+  html = html.replace(/(?<!<pre>)<code>([^<]*)<\/code>/g, (m, c) => {
+    const t = unescape(c);
+    if (/^[0-9A-Za-z]{32,}$/.test(t)) return '<code class="hash">' + c + "</code>";
+    return t.length > 30 ? '<code class="long">' + c + "</code>" : m;
+  });
+  html = html.replace(/<table>[\s\S]*?<\/table>/g, fitColumns);
   return { html, title: title || page.label, headings, ids: new Set([...ids.keys()].flatMap((k) => Array.from({ length: ids.get(k) }, (_, i) => (i ? `${k}-${i}` : k)))) };
 }
 

@@ -1,5 +1,5 @@
-// The docs pages' small behaviours: copy buttons on code, search over every guide, "/" to search, and the section
-// you are reading marked in "On this page". The pages read fine without it.
+// The docs pages' small behaviours: copy buttons on code, search over every guide, "/" to search, tables that fit a
+// phone, and the section you are reading marked in "On this page". The pages read fine without it.
 (() => {
   // Copy buttons show only where the clipboard can be written.
   if (navigator.clipboard) {
@@ -92,6 +92,29 @@
   m?.addEventListener("click", (e) => {
     if (e.target.closest("a")) m.open = false;
   });
+
+  // On a phone-sized page a table that does not fit becomes stacked rows, one card per row, instead of scrolling
+  // sideways. Tables of addresses and replies are stacked there whether they fit or not, and tables of hashes always are.
+  const doc = document.querySelector(".doc");
+  const tables = [...document.querySelectorAll(".doc .table")];
+  const phone = matchMedia("(max-width: 600px)");
+  const fitTables = () => {
+    const narrow = phone.matches;
+    for (const t of tables) {
+      t.classList.remove("stack");
+      const always = t.dataset.stack === "always";
+      if (always || (narrow && (t.hasAttribute("data-stack") || t.scrollWidth > t.clientWidth + 1))) t.classList.add("stack");
+    }
+  };
+  if (doc && tables.length) {
+    fitTables();
+    let frame = 0;
+    addEventListener("resize", () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fitTables);
+    });
+    document.fonts?.ready.then(fitTables);
+  }
 
   // "On this page" follows the section nearest the top of the screen.
   const links = new Map([...document.querySelectorAll(".toc a")].map((a) => [a.getAttribute("href").slice(1), a]));
