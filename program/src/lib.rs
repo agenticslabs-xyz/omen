@@ -12,6 +12,7 @@
 //! entry. One question or entry and Omen's answer while it is being made.
 //!   [0..4] "RPLY"  [4] phase, 3 = drawing, 4 = singing, 1 = writing, 2 = done  [5] 1 when the last character
 //!   written was ">"
+//!   [6] where art with a claim key is kept: 0 the gallery, 1 the model's registry
 //!   [8..40] mind  [40..48] index  [48..56] slot asked  [56..64] mind letters before this reply
 //!   [64..72] age in slots when asked  [72..76] rng u32  [76..78] question length  [78..80] characters sampled
 //!   [80..82] text length  [82..84] text max  [84..86] topic  [88..120] payer, who gets the rent back
@@ -41,13 +42,15 @@
 //!
 //! Absorb folds a finished reply into the mind, logs everything needed to recompute it, then closes the reply
 //! and returns its rent to the payer. The transaction logs keep the evidence after the account is gone. Art made for
-//! a question that carries a claim key is kept in the gallery, where that key can mint it (see gallery.rs).
+//! a question that carries a claim key is kept in the gallery, where that key can mint it (see gallery.rs), or in its
+//! model's registry, where that key can claim it for any program (see registry.rs).
 #![allow(unexpected_cfgs)]
 
 pub mod art;
 pub mod gallery;
 pub mod gru;
 pub mod journal;
+pub mod registry;
 pub mod router;
 
 use art::{art_input, commas, Art, NAME_MAX, NOTES_MAX, PIC_MAX, SONG_H_MAX};
@@ -82,6 +85,7 @@ pub const MAX_RAW: usize = 220;
 pub const MAX_REPLY: usize = 240;
 
 /// Reply header fields after the original 200 bytes.
+pub const R_KEEP: usize = 6;
 pub const R_KIND: usize = 200;
 pub const R_SUBJECT: usize = 201;
 pub const R_MOOD: usize = 202;
@@ -162,7 +166,7 @@ pub fn process(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Re
         2 => finalize_model(program_id, accounts),
         3 => run(program_id, accounts, rest),
         6 => boot(program_id, accounts, rest),
-        7 => ask(program_id, accounts, rest),
+        7 => ask(program_id, accounts, rest, 0),
         8 => step(program_id, accounts, rest),
         9 => absorb(program_id, accounts),
         10 => expire(program_id, accounts),
@@ -171,6 +175,9 @@ pub fn process(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Re
         13 => gallery_init(program_id, accounts, rest),
         14 => mint(program_id, accounts, rest),
         15 => gallery_grow(program_id, accounts, rest),
+        16 => registry_init(program_id, accounts, rest),
+        17 => claim(program_id, accounts, rest),
+        18 => ask(program_id, accounts, rest, 1),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }
@@ -738,7 +745,9 @@ fn journal_open(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Resu
 /// gallery and the address the question names] bump u8, claim key [32] (zeros for none), query ASCII bytes.
 /// Opens a reply: reads the address the question names, if the transaction carries it, routes the question to a topic,
 /// starts the writer and records what the chain says right now.
-fn ask(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), ProgramError> {
+/// 18: the same as 7, except that the reply's art is kept in the model's registry instead of the gallery, which must be
+/// among the optional accounts. The asker chooses, so whoever finishes the reply cannot send the art elsewhere.
+fn ask(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8], keep: u8) -> Result<(), ProgramError> {
     let [mind, reply, model, payer, system, hashes, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
     owned_writable(program_id, mind)?;
     let (&bump, rest) = d.split_first().ok_or(ProgramError::InvalidInstructionData)?;
@@ -762,6 +771,10 @@ fn ask(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), Pr
     }
     let journal = accounts[6..].iter().find_map(|a| journal_state(program_id, a, mind.key));
     let coll = accounts[6..].iter().find_map(|a| gallery_state(program_id, a));
+    // A question for the registry must bring the model's registry, so its reply can always be finished.
+    if keep == 1 && !accounts[6..].iter().any(|a| registry::is_registry(program_id, a) && registry::model_of(a) == Some(*model.key)) {
+        return Err(err(37)); // the model has no registry, or it was not passed
+    }
 
     let md = model.try_borrow_data()?;
     let m = frozen_model(program_id, &md, model.owner)?;
@@ -820,6 +833,7 @@ fn ask(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), Pr
     r[R_MOOD] = mood;
     put32(&mut r, R_ENTRIES, entries.min(u32::MAX as u64) as u32);
     r[R_CLAIM..R_CLAIM + 32].copy_from_slice(claim);
+    r[R_KEEP] = keep;
     put_collection(&mut r, coll);
     if let Some((addr, lamports, len, owner, exec)) = subject {
         r[R_SUBJECT] = 1 | if exec { 2 } else { 0 };
@@ -1249,10 +1263,10 @@ fn art_step(program_id: &Pubkey, accounts: &[AccountInfo], md: &[u8], r: &mut [u
     Ok(())
 }
 
-/// 9: [mind (w), reply (w), model, refund (w), then the journal (w) for an entry or the gallery (w) for art with a claim
-/// key] Folds a finished reply into Omen's mind, logs the evidence, closes the reply and returns its rent to the payer
-/// it recorded. A journal entry is also kept in the journal, and art someone may mint is kept in the gallery. Anyone
-/// can send it.
+/// 9: [mind (w), reply (w), model, refund (w), then the journal (w) for an entry, or the gallery (w) or the registry (w)
+/// for art with a claim key] Folds a finished reply into Omen's mind, logs the evidence, closes the reply and returns its rent to the payer
+/// it recorded. A journal entry is also kept in the journal, and art someone may mint is kept in the gallery, or in
+/// the model's registry when it was asked for with 18. Anyone can send it.
 fn absorb(program_id: &Pubkey, accounts: &[AccountInfo]) -> Result<(), ProgramError> {
     let [mind, reply, model, refund, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
     owned_writable(program_id, mind)?;
@@ -1313,23 +1327,30 @@ fn absorb(program_id: &Pubkey, accounts: &[AccountInfo]) -> Result<(), ProgramEr
             j[journal::HDR..journal::HDR + hh].copy_from_slice(&r[REPLY_HDR..REPLY_HDR + hh]);
         } else if let Some(a0) = a0.filter(|_| r[R_CLAIM..R_CLAIM + 32].iter().any(|&b| b != 0)) {
             let gacc = accounts.get(4).ok_or(ProgramError::NotEnoughAccountKeys)?;
-            if !gallery::is_gallery(program_id, gacc) || !gacc.is_writable {
-                return Err(err(30)); // art someone may mint must be kept
+            if r[R_KEEP] == 1 {
+                if !registry::is_registry(program_id, gacc) {
+                    return Err(err(30)); // the asker chose the registry
+                }
+                keep_in_registry(gacc, model.key, mind.key, index, &r, a0)?;
+            } else {
+                if !gallery::is_gallery(program_id, gacc) || !gacc.is_writable {
+                    return Err(err(30)); // art someone may mint must be kept
+                }
+                let mut g = gacc.try_borrow_mut_data()?;
+                let kept = u32_at(&g, gallery::G_KEPT);
+                let g0 = gallery::record_at(kept as usize, g.len());
+                let e = &mut g[g0..g0 + gallery::RECORD];
+                e.fill(0);
+                e[gallery::R_MIND..gallery::R_MIND + 32].copy_from_slice(mind.key.as_ref());
+                put64(e, gallery::R_INDEX, index);
+                e[gallery::R_CLAIM..gallery::R_CLAIM + 32].copy_from_slice(&r[R_CLAIM..R_CLAIM + 32]);
+                e[gallery::R_SLOT..gallery::R_SLOT + 8].copy_from_slice(&r[48..56]);
+                e[gallery::R_PIC..gallery::R_PIC + NAME_MAX].copy_from_slice(&r[a0 + ART_PIC_NAME..a0 + ART_PIC_NAME + NAME_MAX]);
+                e[gallery::R_SONG..gallery::R_SONG + NAME_MAX].copy_from_slice(&r[a0 + ART_SONG_NAME..a0 + ART_SONG_NAME + NAME_MAX]);
+                e[gallery::R_WANT] = r[a0 + ART_WANT];
+                put32(&mut g, gallery::G_KEPT, kept.wrapping_add(1));
+                msg!("OMEN-1 #{} KEPT IN THE GALLERY", index);
             }
-            let mut g = gacc.try_borrow_mut_data()?;
-            let kept = u32_at(&g, gallery::G_KEPT);
-            let g0 = gallery::record_at(kept as usize, g.len());
-            let e = &mut g[g0..g0 + gallery::RECORD];
-            e.fill(0);
-            e[gallery::R_MIND..gallery::R_MIND + 32].copy_from_slice(mind.key.as_ref());
-            put64(e, gallery::R_INDEX, index);
-            e[gallery::R_CLAIM..gallery::R_CLAIM + 32].copy_from_slice(&r[R_CLAIM..R_CLAIM + 32]);
-            e[gallery::R_SLOT..gallery::R_SLOT + 8].copy_from_slice(&r[48..56]);
-            e[gallery::R_PIC..gallery::R_PIC + NAME_MAX].copy_from_slice(&r[a0 + ART_PIC_NAME..a0 + ART_PIC_NAME + NAME_MAX]);
-            e[gallery::R_SONG..gallery::R_SONG + NAME_MAX].copy_from_slice(&r[a0 + ART_SONG_NAME..a0 + ART_SONG_NAME + NAME_MAX]);
-            e[gallery::R_WANT] = r[a0 + ART_WANT];
-            put32(&mut g, gallery::G_KEPT, kept.wrapping_add(1));
-            msg!("OMEN-1 #{} KEPT IN THE GALLERY", index);
         }
         s[MIND_HDR..MIND_HDR + hh].copy_from_slice(&r[REPLY_HDR..REPLY_HDR + hh]);
         let letters = u64_at(&s, 56) + len as u64;
@@ -1393,19 +1414,20 @@ fn upgrade_authority(program_id: &Pubkey, pdata: &AccountInfo, who: &AccountInfo
     Ok(())
 }
 
-/// 15: [gallery (w), authority (s, w), system, this program's data account] bytes u32. Grows the gallery by up to
-/// 10,240 bytes, so it keeps more art for minting. The upgrade authority pays the extra rent.
+/// 15: [gallery or registry (w), authority (s, w), system, this program's data account] bytes u32. Grows the gallery or
+/// a registry by up to 10,240 bytes, so it keeps more art. The upgrade authority pays the extra rent.
 fn gallery_grow(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), ProgramError> {
     let [gacc, authority, system, pdata, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
     if d.len() < 4 {
         return Err(ProgramError::InvalidInstructionData);
     }
     upgrade_authority(program_id, pdata, authority)?;
-    if !gallery::is_gallery(program_id, gacc) || !gacc.is_writable {
+    let reg = registry::is_registry(program_id, gacc);
+    if !(reg || gallery::is_gallery(program_id, gacc)) || !gacc.is_writable {
         return Err(err(30));
     }
     let add = (u32_at(d, 0) as usize).min(10_240);
-    let len = (gacc.data_len() + add).min(gallery::MAX_SIZE);
+    let len = (gacc.data_len() + add).min(if reg { registry::MAX_SIZE } else { gallery::MAX_SIZE });
     let need = Rent::get()?.minimum_balance(len).saturating_sub(gacc.lamports());
     if need > 0 {
         solana_program::program::invoke(
@@ -1414,7 +1436,11 @@ fn gallery_grow(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Resu
         )?;
     }
     gacc.resize(len)?;
-    msg!("OMEN-1 GALLERY HOLDS {} PIECES OF ART", gallery::keep(len));
+    if reg {
+        msg!("OMEN-1 REGISTRY HOLDS {} PIECES OF ART", registry::keep(len));
+    } else {
+        msg!("OMEN-1 GALLERY HOLDS {} PIECES OF ART", gallery::keep(len));
+    }
     Ok(())
 }
 
@@ -1528,6 +1554,102 @@ fn mint(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), P
     put32(&mut g, gallery::G_NEWEST_NUM, number);
     g[gallery::G_NEWEST..gallery::G_NEWEST + NAME_MAX].copy_from_slice(&name);
     msg!("OMEN-1 MINTED {} TO {}", core::str::from_utf8(&full).unwrap_or("?"), owner.key);
+    Ok(())
+}
+
+/// Keeps a finished reply's art in its model's registry, with a fingerprint of the picture's dots and of the notes.
+fn keep_in_registry(racc: &AccountInfo, model: &Pubkey, mind: &Pubkey, index: u64, r: &[u8], a0: usize) -> Result<(), ProgramError> {
+    if !racc.is_writable {
+        return Err(err(30));
+    }
+    let mut g = racc.try_borrow_mut_data()?;
+    if &g[registry::G_MODEL..registry::G_MODEL + 32] != model.as_ref() {
+        return Err(err(36)); // another model's registry
+    }
+    let kept = u32_at(&g, registry::G_KEPT);
+    let g0 = registry::record_at(kept as usize, g.len());
+    let e = &mut g[g0..g0 + registry::RECORD];
+    e.fill(0);
+    e[registry::R_MIND..registry::R_MIND + 32].copy_from_slice(mind.as_ref());
+    put64(e, registry::R_INDEX, index);
+    e[registry::R_CLAIM..registry::R_CLAIM + 32].copy_from_slice(&r[R_CLAIM..R_CLAIM + 32]);
+    e[registry::R_SLOT..registry::R_SLOT + 8].copy_from_slice(&r[48..56]);
+    e[registry::R_PIC..registry::R_PIC + NAME_MAX].copy_from_slice(&r[a0 + ART_PIC_NAME..a0 + ART_PIC_NAME + NAME_MAX]);
+    e[registry::R_SONG..registry::R_SONG + NAME_MAX].copy_from_slice(&r[a0 + ART_SONG_NAME..a0 + ART_SONG_NAME + NAME_MAX]);
+    let want = r[a0 + ART_WANT];
+    e[registry::R_WANT] = want;
+    // A picture is drawn row by row, so when it is done its rows are its size and its dots are rows by rows.
+    let rows = r[a0 + ART_ROWS] as usize;
+    if want & WANT_DRAW != 0 && rows > 0 {
+        let dots = &r[a0 + ART_PX..a0 + ART_PX + rows * rows];
+        e[registry::R_PIC_HASH..registry::R_PIC_HASH + 32].copy_from_slice(&hashv(&[dots]).to_bytes());
+    }
+    let sung = r[a0 + ART_SUNG] as usize;
+    if want & WANT_SING != 0 && sung > 0 {
+        let notes = &r[a0 + ART_NOTES..a0 + ART_NOTES + sung];
+        e[registry::R_SONG_HASH..registry::R_SONG_HASH + 32].copy_from_slice(&hashv(&[notes]).to_bytes());
+    }
+    put32(&mut g, registry::G_KEPT, kept.wrapping_add(1));
+    msg!("OMEN-1 #{} KEPT IN THE REGISTRY", index);
+    Ok(())
+}
+
+/// 16: [registry (w), model, authority (s, w), system, this program's data account] registry bump u8. Creates a
+/// model's art registry. Once per model, by the program's upgrade authority, who also pays.
+fn registry_init(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), ProgramError> {
+    let [racc, model, authority, system, pdata, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
+    let bump = *d.first().ok_or(ProgramError::InvalidInstructionData)?;
+    {
+        let md = model.try_borrow_data()?;
+        frozen_model(program_id, &md, model.owner)?;
+    }
+    upgrade_authority(program_id, pdata, authority)?;
+    let seeds: &[&[u8]] = &[b"registry", model.key.as_ref(), &[bump]];
+    if Pubkey::create_program_address(seeds, program_id)? != *racc.key {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    create_pda(program_id, authority, racc, system, registry::FIRST_SIZE, seeds)?;
+    let mut g = racc.try_borrow_mut_data()?;
+    g[0..4].copy_from_slice(b"RGST");
+    g[4] = bump;
+    g[registry::G_MODEL..registry::G_MODEL + 32].copy_from_slice(model.key.as_ref());
+    msg!("OMEN-1 REGISTRY OPEN FOR MODEL {}, {} PIECES", model.key, registry::keep(registry::FIRST_SIZE));
+    Ok(())
+}
+
+/// 17: [registry (w), claim key (s), claimer (s)] mind [32], reply index u64. Marks a piece in the registry as used, once.
+/// The claim key the question was asked with must sign, and so must the claimer, which the record keeps. Another
+/// program calls this through invoke_signed with an address it derives from its own id as the claimer, and the claim
+/// key's signature from the outer transaction, then does what it likes with the piece.
+fn claim(program_id: &Pubkey, accounts: &[AccountInfo], d: &[u8]) -> Result<(), ProgramError> {
+    let [racc, key, claimer, ..] = accounts else { return Err(ProgramError::NotEnoughAccountKeys) };
+    if d.len() < 40 {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let (mind, index) = (&d[0..32], u64_at(d, 32));
+    if !registry::is_registry(program_id, racc) || !racc.is_writable {
+        return Err(err(36));
+    }
+    if !key.is_signer || !claimer.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    let mut g = racc.try_borrow_mut_data()?;
+    let kept = (u32_at(&g, registry::G_KEPT) as usize).min(registry::keep(g.len()));
+    let e = (0..kept)
+        .map(|n| registry::HDR + n * registry::RECORD)
+        .find(|&e| &g[e + registry::R_MIND..e + registry::R_MIND + 32] == mind && u64_at(&g, e + registry::R_INDEX) == index)
+        .ok_or(err(31))?; // not in the registry
+    if g[e + registry::R_CLAIMED] != 0 {
+        return Err(err(32)); // already used
+    }
+    if &g[e + registry::R_CLAIM..e + registry::R_CLAIM + 32] != key.key.as_ref() {
+        return Err(err(35)); // not the claim key it was asked with
+    }
+    g[e + registry::R_CLAIMED] = 1;
+    g[e + registry::R_CLAIMER..e + registry::R_CLAIMER + 32].copy_from_slice(claimer.key.as_ref());
+    let claimed = u32_at(&g, registry::G_CLAIMED) + 1;
+    put32(&mut g, registry::G_CLAIMED, claimed);
+    msg!("OMEN-1 #{} CLAIMED BY {}", index, claimer.key);
     Ok(())
 }
 

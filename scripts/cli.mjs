@@ -7,9 +7,12 @@
 //   node scripts/cli.mjs run     --rpc URL --program ID --model ID --payer PUBKEY_OR_KEYPAIR [--prompt TEXT] [--n 100] [--seed 1] [--tau 205] [--per 2]
 //   node scripts/cli.mjs verify  --rpc URL --program ID --model ID --payer ... --vectors build/<name>/weights.vectors.json
 //   node scripts/cli.mjs boot    --rpc URL --program ID --model ID --payer KEYPAIR
-//   node scripts/cli.mjs ask     --rpc URL --program ID --model ID --payer KEYPAIR [--art ID] [--parallel 6] [--claim KEYPAIR] QUESTION...
+//   node scripts/cli.mjs ask     --rpc URL --program ID --model ID --payer KEYPAIR [--art ID] [--parallel 6] [--claim KEYPAIR] [--keep registry] QUESTION...
 //   node scripts/cli.mjs gallery-init --rpc URL --program ID --payer UPGRADE_AUTHORITY_KEYPAIR --uri https://host/nft
 //   node scripts/cli.mjs mint    --rpc URL --program ID --model ID --payer KEYPAIR --index N --owner PUBKEY --claim KEYPAIR
+//   node scripts/cli.mjs registry-init --rpc URL --program ID --model ID --payer UPGRADE_AUTHORITY_KEYPAIR [--keep 256]
+//   node scripts/cli.mjs registry --rpc URL --program ID --model ID
+//   node scripts/cli.mjs claim   --rpc URL --program ID --model ID --payer KEYPAIR --index N --claim KEYPAIR [--claimer KEYPAIR]
 //   node scripts/cli.mjs sweep   --rpc URL --program ID --payer KEYPAIR [--after 4500]
 //   node scripts/cli.mjs journal-init --rpc URL --program ID --model ID --payer KEYPAIR
 //   node scripts/cli.mjs journal --rpc URL --program ID --model ID --payer KEYPAIR --art ID [--parallel 6]
@@ -263,12 +266,14 @@ async function ask(o) {
   const [journalPk] = await omen.journalAddress(program, mind);
   const [galleryPk] = await omen.galleryAddress(program);
   const named = omen.findAddress(query);
-  const extra = [journalPk, galleryPk, ...(named ? [b58decode(named)] : [])];
+  const [registryPk] = await omen.registryAddress(program, modelPk);
+  // A question for the registry brings it along, and the program refuses one without it.
+  const extra = [journalPk, galleryPk, ...(o.keep === "registry" ? [registryPk] : []), ...(named ? [b58decode(named)] : [])];
   // The key that may mint this reply's art. Written to --claim, or made up and thrown away.
   const claimFile = o.claim || null;
   if (claimFile && !fs.existsSync(claimFile)) keygen(claimFile);
   const claim = claimFile ? loadKeypair(claimFile).pubkey : null;
-  const askSig = await send(rpc, payer, omen.withBudget(omen.askIx(program, mind, reply, rbump, modelPk, payer.pubkey, query, extra, claim), omen.ASK_UNITS));
+  const askSig = await send(rpc, payer, omen.withBudget(omen.askIx(program, mind, reply, rbump, modelPk, payer.pubkey, query, extra, claim, o.keep === "registry"), omen.ASK_UNITS));
   const per = Number(o.per || 1);
   console.log(`> ${query}\nreply #${before.asks} ${replyAddr}\nask ${askSig}`);
   let seq = 0, txs = 1, failed = 0, units = [], stuck = 0, lastLeft = Infinity;
@@ -301,7 +306,9 @@ async function ask(o) {
   }
   const last = omen.parseReply((await rpc.getAccount(replyAddr)).data, m.H);
   const balBefore = (await rpc.call("getBalance", [payer.address, { commitment: "confirmed" }])).value;
-  const absorbSig = await send(rpc, payer, [omen.absorbIx(program, mind, reply, modelPk, payer.pubkey, last.art && last.claim ? galleryPk : null)]);
+  // Art with a claim key is kept in the gallery for the built-in mint, or with --keep registry in the model's registry.
+  const keepIn = last.art && last.claim ? (o.keep === "registry" ? registryPk : galleryPk) : null;
+  const absorbSig = await send(rpc, payer, [omen.absorbIx(program, mind, reply, modelPk, payer.pubkey, keepIn)]);
   txs++;
   const balAfter = (await rpc.call("getBalance", [payer.address, { commitment: "confirmed" }])).value;
   // The reply account is gone now. Everything is checked from the absorb transaction's logs.
@@ -329,6 +336,15 @@ async function ask(o) {
     console.log(`art account ${ev.art.account}, asked for ${[ev.art.draws && "picture", ev.art.sings && "song"].filter(Boolean).join(" and ")}`);
     if (ev.art.sings) console.log(`song in ${artModel.sng.labels[ev.art.mode]} on ${ev.art.tonic}: ${ev.art.notes.map((c) => artModel.song.vocab[c]).join("")}`);
     console.log(`picture matches reference: ${chk.picture}, song matches reference: ${chk.song}, art evidence checks out: ${chk.ok}`);
+    if (keepIn === registryPk) {
+      const rec = omen.parseRegistry((await rpc.getAccount(b58encode(registryPk))).data).records.find((x) => x.mind === b58encode(mind) && x.index === before.asks);
+      const size = artModel.pic.size;
+      const sha = (b) => crypto.createHash("sha256").update(Buffer.from(b)).digest("hex");
+      const pic = ev.art.draws ? sha(ev.art.px.subarray(0, size * size)) : null;
+      const song = ev.art.sings ? sha(Uint8Array.from(ev.art.notes)) : null;
+      console.log(`registry record: picture ${JSON.stringify(rec?.picture)} song ${JSON.stringify(rec?.song)}`);
+      console.log(`registry fingerprints match the evidence: picture ${rec?.pictureHash === pic}, song ${rec?.songHash === song}`);
+    }
   }
   if (o.logs) console.log(tx.meta.logMessages.join("\n"));
   for (const kind of ["write", "draw", "sing"]) {
@@ -462,7 +478,59 @@ async function mint(o) {
   console.log(`piece ${b58encode(piece)}\nmint ${sig}`);
 }
 
+// Creates a model's art registry, once, and grows it to hold --keep records (default 256). The payer must be the
+// program's upgrade authority.
+async function registryInit(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const model = b58decode(o.model);
+  const payer = loadKeypair(o.payer);
+  const [registry] = await omen.registryAddress(program, model);
+  if (await rpc.getAccount(b58encode(registry))) { console.log(`registry already exists: ${b58encode(registry)}`); return; }
+  const sig = await send(rpc, payer, [await omen.registryInitIx(program, model, payer.pubkey)]);
+  const tx = await rpc.call("getTransaction", [sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+  for (const l of tx.meta.logMessages.filter((x) => x.includes("OMEN-1"))) console.log(l.replace("Program log: ", ""));
+  console.log(`registry ${b58encode(registry)}\ninit ${sig}`);
+  // The gallery's grow instruction grows a registry too.
+  const want = 128 + Number(o.keep || 256) * 248;
+  for (let len = 10_240; len < want; len += 10_240) {
+    const ix = await omen.galleryGrowIx(program, payer.pubkey, Math.min(10_240, want - len));
+    ix.keys[0].pubkey = registry;
+    const g = await send(rpc, payer, [ix]);
+    const t = await rpc.call("getTransaction", [g, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+    console.log(t.meta.logMessages.find((x) => x.includes("HOLDS")).replace("Program log: ", ""));
+  }
+}
+
+// Prints a model's registry: what it holds and its records, newest first.
+async function registryShow(o) {
+  const rpc = new Rpc(o.rpc);
+  const [registry] = await omen.registryAddress(b58decode(o.program), b58decode(o.model));
+  const acc = await rpc.getAccount(b58encode(registry));
+  if (!acc) { console.log(`no registry at ${b58encode(registry)}`); return; }
+  const g = omen.parseRegistry(acc.data);
+  console.log(`registry ${b58encode(registry)}: ${g.kept} kept, ${g.claimed} claimed, holds ${g.holds}`);
+  for (const r of g.records.slice(0, Number(o.n || 20))) console.log(JSON.stringify(r));
+}
+
+// Claims a piece in the registry, signed by the claim key the question was asked with. --claimer defaults to the payer.
+async function claimPiece(o) {
+  const rpc = new Rpc(o.rpc);
+  const program = b58decode(o.program);
+  const model = b58decode(o.model);
+  const payer = loadKeypair(o.payer);
+  const claim = loadKeypair(o.claim);
+  const claimer = o.claimer ? loadKeypair(o.claimer) : payer;
+  const [mind] = await omen.mindAddress(program, model);
+  const [registry] = await omen.registryAddress(program, model);
+  const ix = omen.claimIx(program, registry, mind, Number(o.index), claim.pubkey, claimer.pubkey);
+  const sig = await send(rpc, payer, [ix], [claim, ...(claimer === payer ? [] : [claimer])]);
+  const tx = await rpc.call("getTransaction", [sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+  for (const l of tx.meta.logMessages.filter((x) => x.includes("OMEN-1"))) console.log(l.replace("Program log: ", ""));
+  console.log(`claim ${sig}`);
+}
+
 const [cmd, o] = args();
-const cmds = { upload, info, run, verify, boot, ask, sweep, "journal-init": journalInit, "gallery-init": galleryInit, mint, journal: journalEntry, keygen: async () => console.log(keygen(o._[0])) };
+const cmds = { upload, info, run, verify, boot, ask, sweep, "journal-init": journalInit, "gallery-init": galleryInit, mint, "registry-init": registryInit, registry: registryShow, claim: claimPiece, journal: journalEntry, keygen: async () => console.log(keygen(o._[0])) };
 if (!cmds[cmd]) { console.error("commands: " + Object.keys(cmds).join(", ")); process.exit(2); }
 cmds[cmd](o).catch((e) => { console.error(e.message); process.exit(1); });

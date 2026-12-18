@@ -84,6 +84,8 @@ export const entryAddress = (program, mind, number) => findProgramAddress([enc.e
 export const galleryAddress = (program) => findProgramAddress([enc.encode("gallery")], program);
 export const collectionAddress = (program) => findProgramAddress([enc.encode("collection")], program);
 export const pieceAddress = (program, mind, index) => findProgramAddress([enc.encode("nft"), mind, u64le(index)], program);
+// A model's art registry, where any program can read and claim the art the model made. See program/src/registry.rs.
+export const registryAddress = (program, model) => findProgramAddress([enc.encode("registry"), model], program);
 export const NFT_PROGRAM = b58decode("CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d");
 export const UPGRADEABLE_LOADER = b58decode("BPFLoaderUpgradeab1e11111111111111111111111");
 
@@ -122,11 +124,13 @@ export function bootIx(program, mind, mindBump, model, payer) {
 
 // extra: the mind's journal, so Omen can say how it last felt, the gallery, so it can talk about its collection, and
 // the address the question names, so Omen can read it. claim: the public key that may mint the reply's art, or null.
-export function askIx(program, mind, reply, replyBump, model, payer, query, extra = [], claim = null) {
+// registry: keep the art in the model's registry instead of the gallery, so any program can claim it. The registry
+// must then be one of the extra accounts.
+export function askIx(program, mind, reply, replyBump, model, payer, query, extra = [], claim = null, registry = false) {
   return {
     programId: program,
     keys: [meta(mind, false, true), meta(reply, false, true), meta(model, false, false), meta(payer, true, true), meta(SYSTEM_PROGRAM, false, false), meta(SLOT_HASHES, false, false), ...extra.map((k) => meta(k, false, false))],
-    data: concat(Uint8Array.of(7, replyBump), claim ?? new Uint8Array(32), enc.encode(query)),
+    data: concat(Uint8Array.of(registry ? 18 : 7, replyBump), claim ?? new Uint8Array(32), enc.encode(query)),
   };
 }
 
@@ -139,7 +143,8 @@ export function stepIx(program, reply, model, budget, seq, artAccount) {
 }
 
 // Absorb also closes the reply and returns its rent to refund, which must be the payer the reply recorded.
-// A journal entry also needs the journal, where it is kept, and art with a claim key needs the gallery.
+// A journal entry also needs the journal, where it is kept, and art with a claim key needs the gallery, or the
+// model's registry when it was asked for there.
 export function absorbIx(program, mind, reply, model, refund, keepIn) {
   const keys = [meta(mind, false, true), meta(reply, false, true), meta(model, false, false), meta(refund, false, true)];
   if (keepIn) keys.push(meta(keepIn, false, true));
@@ -192,6 +197,27 @@ export async function mintIx(program, mind, index, owner, claim, payer) {
     programId: program,
     keys: [meta(gallery, false, true), meta(piece, false, true), meta(collection, false, true), meta(owner, false, false), meta(claim, true, false), meta(payer, true, true), meta(SYSTEM_PROGRAM, false, false), meta(NFT_PROGRAM, false, false)],
     data: concat(Uint8Array.of(14), mind, u64le(index), Uint8Array.of(pbump)),
+  };
+}
+
+// Creates a model's art registry. Only the program's upgrade authority can, and only once the model is uploaded.
+export async function registryInitIx(program, model, authority) {
+  const [registry, bump] = await registryAddress(program, model);
+  const [pdata] = await findProgramAddress([program], UPGRADEABLE_LOADER);
+  return {
+    programId: program,
+    keys: [meta(registry, false, true), meta(model, false, false), meta(authority, true, true), meta(SYSTEM_PROGRAM, false, false), meta(pdata, false, false)],
+    data: Uint8Array.of(16, bump),
+  };
+}
+
+// Marks a piece in the registry as used, once. claim and claimer must both sign, and the record keeps claimer. Another
+// program makes the same call through invoke_signed, with an address it derives from its own id as the claimer.
+export function claimIx(program, registry, mind, index, claim, claimer) {
+  return {
+    programId: program,
+    keys: [meta(registry, false, true), meta(claim, true, false), meta(claimer, true, false)],
+    data: concat(Uint8Array.of(17), mind, u64le(index)),
   };
 }
 
@@ -309,6 +335,29 @@ export function parseGallery(data) {
     uri: String.fromCharCode(...data.subarray(88, 88 + v.getUint16(84, true))),
     holds: Math.floor((data.length - 256) / 152),
   };
+}
+
+// A model's art registry and the records it holds, newest first. Fingerprints are hex SHA-256, null when that part of
+// the art was not asked for.
+export function parseRegistry(data) {
+  if (String.fromCharCode(...data.subarray(0, 4)) !== "RGST") throw new Error("not a registry");
+  const v = dv(data);
+  const HDR = 128, RECORD = 248, room = Math.floor((data.length - HDR) / RECORD);
+  const kept = v.getUint32(40, true), claimed = v.getUint32(44, true);
+  const hex = (b) => (b.every((x) => x === 0) ? null : [...b].map((x) => x.toString(16).padStart(2, "0")).join(""));
+  const records = [];
+  for (let n = kept - 1; n >= Math.max(0, kept - room); n--) {
+    const r = data.subarray(HDR + (n % room) * RECORD, HDR + (n % room) * RECORD + RECORD);
+    const rv = dv(r);
+    records.push({
+      mind: b58encode(r.subarray(0, 32)), index: Number(rv.getBigUint64(32, true)), claim: b58encode(r.subarray(40, 72)),
+      slot: Number(rv.getBigUint64(72, true)), picture: zstr(r.subarray(80, 112)), song: zstr(r.subarray(112, 144)),
+      draw: (r[144] & 1) !== 0, sing: (r[144] & 2) !== 0, claimed: r[145] === 1,
+      pictureHash: hex(r.subarray(152, 184)), songHash: hex(r.subarray(184, 216)),
+      claimer: r[145] === 1 ? b58encode(r.subarray(216, 248)) : null,
+    });
+  }
+  return { model: b58encode(data.subarray(8, 40)), kept, claimed, holds: room, records };
 }
 
 // A piece's name, from its NFT account: key 1, owner, update authority (kind and key), then the name.

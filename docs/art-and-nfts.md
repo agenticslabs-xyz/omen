@@ -2,7 +2,7 @@
 
 Every model on the Omen engine can draw and sing. Minting is optional. A model can make pictures and songs with no NFT involved, and a creator who wants a collection can use the built-in mint or mint the art from an NFT program of their own.
 
-This page covers what a model makes, how Omen-1 mints it today, and the art registry, a planned design that lets any program use a model's art.
+This page covers what a model makes, how Omen-1 mints it today, and the art registry, which lets any program use a model's art.
 
 ## What a model makes
 
@@ -35,24 +35,50 @@ A model that never sends a claim key with its questions records nothing in the g
 
 ## The art registry
 
-This is a design for the next program upgrade, written down so forks can plan around it. None of it is built yet, and Omen-1's gallery and collection keep working as they are.
+The registry lets any program use a model's art, so a creator can mint it from an NFT program of their own. A program on Solana can read accounts but not transaction logs, so the registry keeps a record of each piece in an account.
 
-The registry turns the gallery into a record any program can read and use. Programs on Solana read accounts, not transaction logs, so anything another program needs to check has to be in an account.
+Each model gets its own registry, an account of the program at the address derived from `"registry"` and the model. The program's upgrade authority creates it once the model's weights are uploaded, and can grow it to hold up to 1,024 pieces. When it is full, a new piece replaces the oldest record.
 
-### What changes
+### Gallery or registry
 
-1. Each model gets its own registry. The registry is keyed by the model, so every model the program hosts gets its own records and its own settings. Omen-1's existing gallery stays where it is.
-2. Each record gains a fingerprint, the SHA-256 of the picture's 1,024 dots or the song's notes. A program that is handed the art can hash it and compare.
-3. A new claim instruction marks a piece as used, once. The piece's claim key must sign, and so must a claimer account, usually a program address of the calling program, which the record keeps. Any program can call it through a cross-program call.
-4. The registry holds settings for the model's art. They cover how many records to keep, whether to keep the full art on chain, whether the built-in mint is on, and the collection's name, symbol and metadata address. A fork changes these when it creates the registry instead of editing constants.
-5. The built-in mint uses the claim instruction. It becomes one user of the registry among others, so a piece minted there can never be claimed again elsewhere, and the other way round.
+The person asking chooses where a piece goes when they ask. A question sent with instruction 7 keeps its art in the gallery for the built-in mint, and the same question sent with instruction 18 keeps it in the model's registry. The reply remembers the choice, and absorb fails if it is handed the other account, so whoever finishes a reply cannot send its art somewhere else. A question sent with 18 also carries the registry, and the program refuses it when the model has none yet, so every reply can be finished. Each piece is kept in one place only, so the built-in mint and a registry claim can never both use it.
+
+### What a record holds
+
+| Bytes | Field |
+|---|---|
+| 0 to 32 | The mind |
+| 32 to 40 | The reply index |
+| 40 to 72 | The claim key, which must sign a claim |
+| 72 to 80 | The slot the question was asked in |
+| 80 to 112 | The picture's name |
+| 112 to 144 | The song's name |
+| 144 | What was asked for, 1 to draw, 2 to sing, 3 for both |
+| 145 | 1 once the piece is claimed |
+| 152 to 184 | SHA-256 of the picture's dots, zeros without a picture |
+| 184 to 216 | SHA-256 of the song's notes, zeros without a song |
+| 216 to 248 | The claimer, once claimed |
+
+Records start at byte 128 and are 248 bytes each. The header holds `RGST`, the model at bytes 8 to 40, the number of pieces kept at 40 and the number claimed at 44. `parseRegistry` in `web/omen.js` reads all of it.
+
+The fingerprints let anyone who holds a piece check it. Hash the 1,024 dots of the picture or the notes of the song from the evidence log, and the result equals the fingerprint in the record. A renderer that serves a minted piece's image can prove the image is the one the model made.
 
 ### Using a piece in your own NFT program
 
-1. Read the piece's record from the registry and check the model, the reply index and that it has not been claimed.
-2. If your program needs the art itself, take the dots or notes from the reply's evidence log, pass them in and check them against the fingerprint. With full art kept on chain, read them from the record instead.
-3. Call the claim instruction with the piece's claim key signing and your program's address as the claimer.
-4. Mint it however you like. Price, supply, royalties, allow lists, the collection and the metadata all live in your program.
+1. Read the piece's record from the registry and check the model, the reply index and that it has not been claimed. Its names and fingerprints are there to use in your metadata.
+2. Call the claim instruction through `invoke_signed`, with the piece's claim key signing in the outer transaction and an address your program derives from its own id as the claimer. The claim fails if the piece was claimed before, so each piece can be used once.
+3. Mint it however you like. Price, supply, royalties, allow lists, the collection and the metadata all live in your program.
+
+A claim costs about 3,000 compute units plus about 34 for each record it looks past, so a claim in a full registry stays near 38,000, inside the default budget of a calling program.
+
+| Instruction | What it does |
+|---|---|
+| 16 | Creates a model's registry, once, by the upgrade authority |
+| 15 | Grows the gallery or a registry, by the upgrade authority |
+| 18 | Asks a question whose art is kept in the registry |
+| 17 | Claims a piece, signed by its claim key and the claimer |
+
+From the command line, `registry-init` creates and grows a registry, `ask --keep registry` keeps a reply's art there, `registry` prints its records and `claim` claims a piece. See `scripts/cli.mjs`.
 
 ### Who controls a piece
 
@@ -66,13 +92,13 @@ The claim key decides who can use a piece, and it is whatever public key arrives
 
 ## Costs
 
-The registry is a deposit of rent, not a running cost. Rent is the same on devnet and mainnet today.
+The gallery and the registry are a deposit of rent, not a running cost. Rent is the same on devnet and mainnet today.
 
-| Setting | Size | Rent |
+| Account | Size | Rent |
 |---|---|---|
-| 256 pieces, as Omen-1's gallery today | 39,168 bytes | 0.10 SOL |
-| 256 pieces with fingerprints | 47,360 bytes | 0.12 SOL |
-| 1,024 pieces with fingerprints | 188,672 bytes | 0.49 SOL |
-| 256 pieces with full art kept on chain | 325,888 bytes | 0.84 SOL |
+| Gallery with 256 pieces, as Omen-1's today | 39,168 bytes | 0.10 SOL |
+| Registry as created, 40 pieces | 10,240 bytes | 0.03 SOL |
+| Registry with 256 pieces | 63,616 bytes | 0.16 SOL |
+| Registry with 1,024 pieces | 254,080 bytes | 0.65 SOL |
 
 Recording a piece happens inside the absorb transaction the relayer already sends, so it adds no fee. A claim is paid by whoever sends it. A mint is paid by its payer, about 0.001 SOL for a Core NFT with a short name and metadata address, nearly all of it rent that stays with the NFT.

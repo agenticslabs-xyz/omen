@@ -14,8 +14,9 @@ A model on the Omen engine is a small character GRU behind a topic router, store
 | Journal | The last 12 journal entries and the readings behind them | Every entry |
 | Gallery | Art that people may mint, with a claim key for each piece | Every art reply and mint |
 | Collection | The Core NFT collection, with the gallery as its update authority | Every mint |
+| Registry | One per model, art any program may claim, with a fingerprint of each piece | Every art reply kept there and every claim |
 
-The mind, reply, journal, gallery and collection are program derived addresses, so only the program can write to them. One program can serve many models. Each set of weights gets its own mind and journal, and all of them share the program's gallery and collection.
+The mind, reply, journal, gallery, collection and registry are program derived addresses, so only the program can write to them. One program can serve many models. Each set of weights gets its own mind and journal, and all of them share the program's gallery and collection. Each model can also have a registry of its own.
 
 ## Answering a question
 
@@ -46,7 +47,7 @@ Each entry also records its state drift, the mean change across the mind's hidde
 
 A picture or song made for someone can be minted as an NFT. When a front end asks for art, it makes a fresh claim key and sends only the public half with the question. If the reply holds art, absorb records it in the gallery with that key.
 
-The mint instruction checks the claim key's signature and creates an asset in the collection, owned by the wallet the person names. The wallet never signs. The program names each piece after its art and its number in the collection, such as "THE VELVET #1". Assets and the collection are made by the Core NFT program, `CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d`, and the gallery is the collection's update authority, so only the program can add to it. [Art and NFTs](art-and-nfts.md) covers minting in more depth.
+The mint instruction checks the claim key's signature and creates an asset in the collection, owned by the wallet the person names. The wallet never signs. The program names each piece after its art and its number in the collection, such as "THE VELVET #1". Assets and the collection are made by the Core NFT program, `CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d`, and the gallery is the collection's update authority, so only the program can add to it. A question can instead keep its art in the model's registry, where any program can claim it and mint it however it likes. [Art and NFTs](art-and-nfts.md) covers both in more depth.
 
 ## Checking an answer
 
@@ -69,7 +70,10 @@ Anyone can download the weights, run the same integer model on that evidence and
 | 12 | Open a journal entry | Payer |
 | 13 | Create the gallery and the collection | The program's upgrade authority |
 | 14 | Mint a piece from the gallery | Payer and the claim key |
-| 15 | Grow the gallery | The program's upgrade authority |
+| 15 | Grow the gallery or a registry | The program's upgrade authority |
+| 16 | Create a model's registry | The program's upgrade authority |
+| 17 | Claim a piece from a registry | The claim key and the claimer |
+| 18 | Ask a question whose art is kept in the registry | Payer |
 
 `web/omen.js` builds every instruction, and `scripts/cli.mjs` sends each of them from the command line.
 
