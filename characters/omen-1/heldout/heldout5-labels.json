@@ -1,0 +1,12 @@
+{
+ "what engine runs omen": ["what is the omen engine"],
+ "explain the omen engine": ["what is the omen engine"],
+ "which engine made you": ["what is the omen engine", "who made you"],
+ "is there an engine behind you": ["what is the omen engine"],
+ "how could i launch my own clm": ["can i make my own model"],
+ "i want to build a bot like you": ["can i make my own model"],
+ "could i train a character of my own": ["can i make my own model"],
+ "can developers make their own omen": ["can i make my own model"],
+ "can i see the code that built you": ["is this open source", "what is the omen engine"],
+ "what software trained you": ["what is the omen engine", "who made you"]
+}

@@ -7,10 +7,10 @@ Omen-1 is the first model built on the Omen engine. He sings, draws, keeps a jou
 | | Address |
 |---|---|
 | Program | `DHcJ1q7xg6DmmsYCdCAn4udhT8eyED77evpvnxySdEMP` |
-| Weights | `EPQVQbPSBLA7vpwWsHM9rpDDywHaeV2ePNALBMjKjpgF` |
-| Art | `C83erGbKfJMNrB3kFodLZkUfiQTZcU2YYZZNZBs42t5z` |
-| Mind | `2vhLxBipEXCUh9bXXf2jnxSmyx5M9guin73xybPXUpG7` |
-| Journal | `FR7yxncbbLNN2iwAHiqepiNP9yFB6X4tdg5yGHUY3htD` |
+| Weights | `FioRUVgAKWHiB1CiZRgJxSQjpcPD5YJK6wJ7rCpAcTuq` |
+| Art | `GUm8tFuoRdM52UrdXf4a44wD3STL9Jj7eJwvAKuHEyqw` |
+| Mind | `3C8H4TkueQQVmpTiko8MyRXxG6ycYpomBuzM5U7A39G8` |
+| Journal | `CsrwYTngWU72dWPqczEDPupDwTzc35DcnvrWgj6swZuH` |
 | Gallery | `2y1CvYt9nYSN5AK5iL8T9LVYajx54U3jqgne4QSWaFjZ` |
 | Collection | `4uLWJn71ScRn7dRW815bfK9snwZ6QW5oP9J9kd4wHmsX` |
 
@@ -20,29 +20,29 @@ Omen-1 is the first model built on the Omen engine. He sings, draws, keeps a jou
 
 | File | SHA-256 |
 |---|---|
-| `omen-v7.bin`, the weights account | `eb2fb7d76042f5e34180a9cbf0bf6285435cfa48ca8cf49ba33e122ccbddb2b4` |
-| `omen-art.bin`, the art account | `d8c56f1fe23409f03709c141476befb158934fc703b4cbe85cdc85a48b4e599f` |
-| `router-v7.json`, the router before it went into the weights | `c95f99c1a43d10ce104db9f0e12cfe3c4f2e07f5ce1ce658934270452b4376cc` |
-| `omen-v7.vectors.json`, the test vectors | `72d1ca1dedf470845b8f38c38f04f6b3e416083a2fc8b39560b5a6ee4cfbc07a` |
+| `omen-v8.bin`, the weights account | `b8106733c1460005c8b42ab4f48f3edac4d9c7efd63171f1220cf992958a51c3` |
+| `omen-art.bin`, the art account | `857d8a470cfb1213c705d76f0ea4cb3037b4b64cf9aa6bcd1a3fa01e1258734f` |
+| `router-v8.json`, the router before it went into the weights | `a4c5c2eef957b1b055062313a5b7656d439946aac979b4f50c74243c76f636e5` |
+| `omen-v8.vectors.json`, the test vectors | `fc97676c3825e6010c11a220470b341d4e4a5f4fb8bcb8b8e6b9c4678e02a23f` |
 
 Check the published weights against the JavaScript model, and score them on his held-out questions.
 
 ```sh
-node scripts/check-model.mjs characters/omen-1/release/omen-v7.bin
+node scripts/check-model.mjs characters/omen-1/release/omen-v8.bin
 npm run build-model -- characters/omen-1 --until router
-node scripts/score-model.mjs characters/omen-1/release/omen-v7.bin 3 --topics build/omen-1/topics.json --heldout characters/omen-1/heldout
+node scripts/score-model.mjs characters/omen-1/release/omen-v8.bin 3 --topics build/omen-1/topics.json --heldout characters/omen-1/heldout
 ```
 
 ## The model
 
 | | |
 |---|---|
-| Topics | 124 |
-| Parameters | 655,561 |
+| Topics | 126 |
+| Parameters | 664,107 |
 | Writer | One-layer GRU, 176 hidden units, 45 characters |
 | Router | 4,096 buckets, margin 30 |
 | Letters per transaction | 2 |
-| Weights account | 689,216 bytes |
+| Weights account | 697,832 bytes |
 
 ## Rebuilding him
 
@@ -50,7 +50,7 @@ node scripts/score-model.mjs characters/omen-1/release/omen-v7.bin 3 --topics bu
 npm run build-model -- characters/omen-1
 ```
 
-The training text, the topic list and the router come out byte for byte the same as the ones behind the published weights, and `build/omen-1/router.json` matches `characters/omen-1/release/router-v7.json`. The writer and the art are trained with fixed seeds, so a rebuild on another machine gives a comparable model, not an identical one. The published files are the ones on chain.
+The training text, the topic list and the router come out byte for byte the same as the ones behind the published weights, and `build/omen-1/router.json` matches `characters/omen-1/release/router-v8.json`. The writer and the art are trained with fixed seeds, so a rebuild on another machine gives a comparable model, not an identical one. The published files are the ones on chain.
 
 The program builds reproducibly in the `omen-solana` image.
 

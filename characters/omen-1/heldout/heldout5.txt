@@ -1,0 +1,19 @@
+# held-out questions for the engine topics, written 2026-12-18 before any v8 result. Never add these to the corpus.
+# A: new wording for the engine topics, should answer on topic
+what engine runs omen
+explain the omen engine
+which engine made you
+is there an engine behind you
+how could i launch my own clm
+i want to build a bot like you
+could i train a character of my own
+can developers make their own omen
+can i see the code that built you
+what software trained you
+# D: near misses that should stay off topic
+how does a car engine work
+what is a search engine
+can i make my own pasta
+how do i build my own house
+what engine does a jet use
+can i make my own clothes

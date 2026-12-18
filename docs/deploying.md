@@ -17,7 +17,7 @@ Most of the SOL goes to rent, which is a deposit held by each account. These are
 
 | Account | Size | Rent |
 |---|---|---|
-| Weights | 689,296 bytes | 1.78 SOL |
+| Weights | 697,912 bytes | 1.80 SOL |
 | Program | 253,581 bytes | 0.65 SOL |
 | Art | 44,392 bytes | 0.11 SOL |
 | Gallery, 256 pieces | 39,168 bytes | 0.10 SOL |

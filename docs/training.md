@@ -84,7 +84,7 @@ The check stage runs the whole model on the held-out sets the way it runs on cha
 
 The hidden size sets the writer's size and the compute each letter takes. At 176, the size Omen-1 and the template use, two letters take about 1.21 million compute units, inside the 1.4 million a transaction can have.
 
-The router adds 4,096 bytes per topic. Omen-1's 124 topics make a 689,216 byte weights account, with 1.78 SOL of rent. Sprout's 47 topics make a 356,248 byte account, with about 0.92 SOL. `build.json` gives the exact size of every build, and [Deploying](deploying.md#costs) lists the other accounts.
+The router adds 4,096 bytes per topic. Omen-1's 126 topics make a 697,832 byte weights account, with 1.80 SOL of rent. Sprout's 47 topics make a 356,248 byte account, with about 0.92 SOL. `build.json` gives the exact size of every build, and [Deploying](deploying.md#costs) lists the other accounts.
 
 After changing the hidden size or the letters per step, measure a step on a local validator. `cli.mjs ask` prints the compute each step used, and a step has to stay under 1,400,000. Set `lettersPerStep` in the character and `LETTERS_PER_STEP` in the relayer to the same number.
 
