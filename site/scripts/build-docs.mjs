@@ -59,7 +59,7 @@ function fitColumns(table) {
   // On a narrow page docs.js turns a table that does not fit into stacked rows, and always does so for one whose cells
   // hold code too long for a phone, such as an address, a hash or a JSON reply. In a table of three or more columns
   // stacked cells show their header name with the value. In a table of two the value sits under its name and needs none,
-  // and in those code tables the value speaks for itself.
+  // and in the address and reply tables the value speaks for itself. A hash keeps its label.
   const labels = rows[0].map((c) => unescape(c[3].replace(/<[^>]+>/g, "")).trim());
   const codes = [...table.matchAll(/<td[^>]*>\s*<code[^>]*>([^<]*)<\/code>\s*<\/td>/g)].map((m) => unescape(m[1]).length);
   const stack = codes.some((n) => n > 24);
@@ -69,7 +69,7 @@ function fitColumns(table) {
     let i = 0;
     const out = inner.replace(/<(t[hd])([^>]*)>/g, (m, tag, attrs) => {
       const col = i++;
-      const label = !stack && labels.length > 2 && tag === "td" && col > 0 && labels[col] ? ` data-label="${escape(labels[col])}"` : "";
+      const label = tag === "td" && col > 0 && labels[col] && (always || (!stack && labels.length > 2)) ? ` data-label="${escape(labels[col])}"` : "";
       return fit[col] ? `<${tag}${attrs} class="${fit[col]}"${label}>` : m;
     });
     return `<tr>${out}</tr>`;

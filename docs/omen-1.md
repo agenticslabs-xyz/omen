@@ -16,7 +16,7 @@ Omen-1 is the first model built on the Omen engine. He sings, draws, keeps a jou
 
 ## The published files
 
-`characters/omen-1/release/` holds exactly what is on chain. Each file is listed with its SHA-256.
+`characters/omen-1/release/` holds exactly what is on chain.
 
 | File | SHA-256 |
 |---|---|

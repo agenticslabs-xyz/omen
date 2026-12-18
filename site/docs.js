@@ -94,22 +94,30 @@
   });
 
   // On a phone-sized page a table that does not fit becomes stacked rows, one card per row, instead of scrolling
-  // sideways. Tables of addresses and replies are stacked there whether they fit or not, and tables of hashes always are.
+  // sideways. Tables of addresses and replies are stacked there whether they fit or not, tables of hashes always are,
+  // and a table of replies is whenever the page is too narrow to keep each reply on one line.
   const doc = document.querySelector(".doc");
   const tables = [...document.querySelectorAll(".doc .table")];
   const phone = matchMedia("(max-width: 600px)");
   const fitTables = () => {
     const narrow = phone.matches;
+    // Below this width the stylesheet lets long code in a table wrap, so a table of replies reads better stacked.
+    const tight = doc.clientWidth <= 660;
     for (const t of tables) {
       t.classList.remove("stack");
-      const always = t.dataset.stack === "always";
+      const always = t.dataset.stack === "always" || (tight && t.querySelector("td code.long"));
       if (always || (narrow && (t.hasAttribute("data-stack") || t.scrollWidth > t.clientWidth + 1))) t.classList.add("stack");
     }
   };
   if (doc && tables.length) {
     fitTables();
+    // Only a change of width can change what fits. A phone resizes the page whenever its address bar slides away,
+    // and re-measuring then would make a long page jump.
+    let width = innerWidth;
     let frame = 0;
     addEventListener("resize", () => {
+      if (innerWidth === width) return;
+      width = innerWidth;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(fitTables);
     });
