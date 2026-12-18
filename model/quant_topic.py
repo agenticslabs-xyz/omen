@@ -1,9 +1,9 @@
-"""Build Omen's v3 blob: the quantized writer GRU followed by the router section, then check the writer in integers.
+"""Build the weights blob: the quantized writer GRU followed by the router section, then check the writer in integers.
 
 The router weights come from scripts/router-train.mjs. The topic start states come from the writer checkpoint.
 Layout of the router section is in program/src/router.rs.
 
-usage: python quant_topic.py --ckpt out/w176.pt --router out/router.json --topics data/v3/topics.json --out out/omen-v3.bin
+usage: python quant_topic.py --ckpt out/w176.pt --router out/router.json --topics data/v7/topics.json --out out/omen-v7.bin
 """
 import argparse, base64, hashlib, json, struct
 import numpy as np

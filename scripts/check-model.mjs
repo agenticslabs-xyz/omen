@@ -1,5 +1,5 @@
-// Checks web/gru.js, web/router.js and web/omen.js against the Python vectors for a v3 blob, and routes a few
-// questions. usage: node scripts/v3-check.mjs model/out/omen-v3.bin
+// Checks web/gru.js, web/router.js and web/omen.js against the vectors quant_topic.py wrote next to a weights blob,
+// and routes a few questions. usage: node scripts/check-model.mjs model/out/omen-v7.bin
 import fs from "node:fs";
 import * as gru from "../web/gru.js";
 import * as omen from "../web/omen.js";

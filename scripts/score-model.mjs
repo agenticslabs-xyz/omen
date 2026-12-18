@@ -1,8 +1,9 @@
-// Scores the whole v3 pipeline on the held-out sets: route the question, write the answer from the routed topic
+// Scores the whole pipeline on the held-out sets: route the question, write the answer from the routed topic
 // with Omen's mind carried from reply to reply, then check both.
 //   routed: the topic is one the question should reach (A, B, L) or beyond the chain (C, D)
 //   intact: the written answer is word for word one of that topic's answers
-// usage: node scripts/score-v3.mjs model/out/omen-v3.bin [runs] [--show] [--sets heldout4] [--topics model/data/v4/topics.json]
+// usage: node scripts/score-model.mjs model/out/omen-v7.bin [runs] --topics model/data/v7/topics.json [--show] [--sets heldout4]
+// The labels in scripts/heldout*-labels.json name Omen-1's topics. A new model needs held-out sets of its own.
 import fs from "node:fs";
 import * as gru from "../web/gru.js";
 import * as omen from "../web/omen.js";
@@ -14,7 +15,8 @@ const show = process.argv.includes("--show");
 const si = process.argv.indexOf("--sets");
 const sets = si > 0 ? process.argv[si + 1].split(",") : ["heldout", "heldout2", "heldout3", "heldout4"];
 const ti = process.argv.indexOf("--topics");
-const topics = JSON.parse(fs.readFileSync(ti > 0 ? process.argv[ti + 1] : new URL("../model/data/v3/topics.json", import.meta.url), "utf8"));
+if (ti < 0) throw new Error("usage: node scripts/score-model.mjs <weights.bin> [runs] --topics <topics.json>");
+const topics = JSON.parse(fs.readFileSync(process.argv[ti + 1], "utf8"));
 if (topics.length !== m.router.topics) throw new Error("topics.json does not match the blob");
 
 let mind = new Int8Array(m.H), index = 0;

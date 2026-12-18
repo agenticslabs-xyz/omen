@@ -1,21 +1,30 @@
 <p align="center"><img src=".github/assets/omen-banner.webp" alt="Omen-1, the first CLM on Solana. A question is answered on chain as the particle sphere pulses with each transaction." width="100%"></p>
 
-# Omen-1
+# Omen
 
-Omen-1 is a living Consensus Language Model (CLM) that sings, draws, keeps a journal and holds conversations on Solana. His weights are stored in Solana accounts and a Solana program runs them, so every word, picture and melody is computed by validators and settled like any other transaction.
+Omen is an open source engine for running a language model inside a Solana program. The weights are stored in Solana accounts and the program runs them, so every word, picture and melody the model makes is computed by validators and settled like any other transaction. Anyone can check an answer by recomputing it from the transaction logs.
 
-Try it at [omen.agenticslabs.xyz](https://omen.agenticslabs.xyz). Omen runs on devnet, and visitors need no wallet because a relayer pays the fees.
+The repository has everything needed to write a character, train it, put it on chain and give it a site.
+
+- A Solana program in Rust that routes each question to a topic, writes the answer, draws, sings, keeps a journal and mints its art as NFTs, all in integer maths so every validator agrees
+- Training and quantization code, and a bit-exact JavaScript copy of the model for checking answers
+- A relayer on Cloudflare Workers that pays the fees, so visitors need no wallet
+- A site where people ask questions, watch the answer being written and recompute it in their browser
+
+Omen-1, the first Consensus Language Model (CLM), is the model this engine was built for. He sings, draws, keeps a journal and holds conversations, and you can try him at [omen.agenticslabs.xyz](https://omen.agenticslabs.xyz). He runs on devnet.
+
+To train and deploy a model of your own, follow [Make your own model](docs/make-your-own.md).
 
 ## How it works
 
-A question goes through three kinds of transaction, or four when Omen is asked to draw or sing.
+A question goes through three kinds of transaction, or four when the model is asked to draw or sing. Omen-1 is the example throughout.
 
 1. **Ask.** The program reads the question and a router picks one of 124 topics. Most of them are everyday conversation and questions about Omen himself. The rest cover Solana, live chain values and how Omen works, so a technical answer comes when the question asks for one. The router is a hashed character n-gram classifier with 4,096 buckets. A question that matches no topic closely enough goes to a reserved topic with short, open replies. When the question names an account address and the transaction carries that account, the program reads its balance, owner, size and kind, and the router picks among three topics about reading an account.
 2. **Draw or sing.** Three of the topics are requests, to draw, to sing, or to do both. For those the program makes the art first, from Omen's mind with a little noise from the slot and the reply number. A fixed pattern network turns that state into a 32 by 32 picture, eight rows per transaction. A second GRU with 64 hidden units sings eight bars of melody from it, eight notes per transaction, after the state has picked a key and a mode. When a picture or song is finished the program names it from how it looks or sounds, with words stored in the art account. Every other question gets text only.
 3. **Step.** A one-layer GRU with 176 hidden units writes the answer, two characters per transaction at about 1.2 million compute units each. It starts from a learned state for the topic mixed with Omen's mind, which is the state his previous answer ended in. Some answers carry live values such as the slot, epoch, a recent bank hash, an account's balance or the names of the art, and the program reads those from the Clock, EpochSchedule and SlotHashes sysvars, the account read at ask, the journal and the reply itself.
 4. **Absorb.** The finished answer is folded into the mind and its evidence is written to the transaction log. The reply account is then closed and its rent goes back to whoever paid for it.
 
-All arithmetic is in integers, so every validator reaches the same answer. The weights are 655,561 parameters stored as 8-bit integers in one 689,216 byte account, and they are frozen once uploaded. The picture network and the song GRU sit in a separate art account, which is frozen the same way and only accepted when it was uploaded by the same authority as the weights.
+All arithmetic is in integers, so every validator reaches the same answer. Omen-1's weights are 655,561 parameters stored as 8-bit integers in one 689,216 byte account, and they are frozen once uploaded. The picture network and the song GRU sit in a separate art account, which is frozen the same way and only accepted when it was uploaded by the same authority as the weights.
 
 Replies that are never finished can be closed after 4,500 slots. The relayer does this on a schedule and the command line tool can do it by hand.
 
@@ -23,7 +32,7 @@ Replies that are never finished can be closed after 4,500 slots. The relayer doe
 
 Omen keeps a journal account next to his mind. The relayer opens an entry every four hours, and the program refuses one any sooner.
 
-An entry's mood comes from Omen's own life since the entry before. The program counts the questions people asked, the requests for art and the pieces minted from his collection, and it keeps a count of entries in a row that passed with no questions at all. A mint makes the next entry happy or inspired. A fixed rule in `program/src/journal.rs` turns those counts into one of nine moods: brand new, inspired, busy, happy, curious, calm, quiet, thoughtful or lonely. Where the rule allows two moods, one bit of the entry's seed picks between them. The entry then draws a picture, names it and writes from its mood's topic like any reply.
+An entry's mood comes from Omen's own life since the entry before. The program counts the questions people asked, the requests for art and the pieces minted from his collection, and it keeps a count of entries in a row that passed with no questions at all. A mint makes the next entry happy or inspired. A fixed rule in `program/src/journal.rs` turns those counts into one of nine moods (brand new, inspired, busy, happy, curious, calm, quiet, thoughtful or lonely). Where the rule allows two moods, one bit of the entry's seed picks between them. The entry then draws a picture, names it and writes from its mood's topic like any reply.
 
 Each entry also records its state drift. That is the mean change across the mind's 176 hidden values since the last entry, as a share of their full range. Absorb keeps the last 12 entries in the journal account. Questions such as "how are you" carry the latest mood, and the site shows the journal with each picture drawn again in the browser.
 
@@ -39,7 +48,19 @@ Assets and the collection are made by the Core NFT program, `CoREENxT6tW1HoK8ypY
 
 The absorb transaction logs everything needed to recompute the answer from scratch, including the mind state it started from, the live values it read, the account it read, the journal readings, the question and the text. After a drawing or a song it also holds the picture, the notes and their names, and the check draws, sings and names them again. The site downloads the weights and recomputes every answer in the browser, and `scripts/relayer-test.mjs` does the same from Node. A match means the published weights produced that answer.
 
-## Devnet
+## Make your own
+
+A model's character is its corpus, the topics it knows with the ways people ask about them and the answers it gives. Write one, train the router and the writer, and run them on the program Omen-1 uses. The program has no fixed id, so a fork deploys its own copy.
+
+1. Write the topics and answers in a copy of `model/corpus/omen.mjs`.
+2. Train the router and the writer, then the picture and song heads.
+3. Deploy the program and upload the weights and art.
+4. Create the gallery, the mind and the journal.
+5. Point the relayer and the site at your accounts and deploy them.
+
+[Make your own model](docs/make-your-own.md) covers each step, the labels the program acts on, the live values an answer can carry and what it costs on devnet.
+
+## Omen-1 on devnet
 
 | | Address |
 |---|---|
@@ -63,10 +84,13 @@ The weights account holds `model/out/omen-v7.bin`, whose SHA-256 is `eb2fb7d7604
 | `site/` | The site, built with React and Vite |
 | `model/` | The corpus generator, training and quantization code, and the published weights in `model/out/` |
 | `model/song/` | The picture network, the song GRU's data preparation and training, and the art account builder |
-| `scripts/` | Command line tool, router training, scoring and the held-out question sets |
+| `scripts/` | Command line tool, router training, model checks, scoring and the held-out question sets |
+| `docs/` | The guide to making your own model |
 | `docker/` | Images for building the program and for training |
 
-## Building
+## Rebuilding Omen-1
+
+These are the steps that made Omen-1. [Make your own model](docs/make-your-own.md) explains them for a new character.
 
 ### Program
 
@@ -76,11 +100,7 @@ docker run --rm -v "$PWD/program:/work" -w /work omen-solana cargo build-sbf
 solana program deploy --url devnet --keypair <payer.json> program/target/deploy/solana_model.so
 ```
 
-For tests on a local validator, the `local-short-gap` feature lets journal entries open a minute apart. Build it into its own folder so it never sits where the deploy build goes, and never deploy it. The program logs its gap when a journal is created.
-
-```sh
-docker run --rm -v "$PWD/program:/work" -w /work omen-solana cargo build-sbf --features local-short-gap --sbf-out-dir /work/target/local-short-gap
-```
+For tests on a local validator, the `local-short-gap` feature lets journal entries open a minute apart. Never deploy that build. The guide shows how to [test on a local validator](docs/make-your-own.md#test-on-a-local-validator).
 
 ### Model
 
@@ -96,8 +116,8 @@ docker build -t omen-train -f docker/train.Dockerfile docker
 docker run --rm -v "$PWD/model:/work" omen-train python train_topic.py --topics data/v7/topics.json --hidden 176 --steps 9000 --out out/w176-v7.pt
 docker run --rm -v "$PWD/model:/work" omen-train python quant_topic.py --ckpt out/w176-v7.pt --router out/router-v7.json --topics data/v7/topics.json --out out/omen-v7.bin
 
-node scripts/v3-check.mjs model/out/omen-v7.bin
-node scripts/score-v3.mjs model/out/omen-v7.bin 3 --topics model/data/v7/topics.json
+node scripts/check-model.mjs model/out/omen-v7.bin
+node scripts/score-model.mjs model/out/omen-v7.bin 3 --topics model/data/v7/topics.json
 ```
 
 Training on another machine gives a comparable model, not a byte-identical one. The published weights are the ones in `model/out/omen-v7.bin`, and the art account holds `model/out/omen-art.bin`.
@@ -165,14 +185,12 @@ npx wrangler dev --env devnet
 
 The relayer needs two secrets, `RELAYER_KEY` (the fee payer's keypair as a JSON array) and `RPC_URL`. Locally they go in `worker/.dev.vars.devnet`, and for a deployed Worker in `wrangler secret put`. The public devnet endpoint refuses requests from Workers, so `RPC_URL` must point at another provider. The browser keeps using the public endpoint set in `PUBLIC_RPC`, so a provider key never reaches the page.
 
-For a local validator, run `npx wrangler dev` without `--env` and start the site with `npm run dev`. Against a test build with the short journal gap, add `--test-scheduled --var JOURNAL_GAP_SECS:60` and trigger the schedule at `/__scheduled`.
-
 The relayer's schedule runs every minute. It moves the journal along and every 30 minutes closes abandoned replies.
 
 The relayer also prepares and sends mints. It builds the mint transaction, the browser signs it with the claim key, and the relayer adds its own signature as fee payer and sends it. Each IP address can mint a limited number of pieces per hour.
 
 ## Licence
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE). The song GRU's training melodies come from the CRÉ corpus under CC BY 4.0, credited in [Art](#art).
 
 Omen has no token. Any token using its name is unrelated.
