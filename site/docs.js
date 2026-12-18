@@ -1,5 +1,5 @@
 // The docs pages' small behaviours: copy buttons on code, search over every guide, "/" to search, tables that fit a
-// phone, and the section you are reading marked in "On this page". The pages read fine without it.
+// phone, a back to top button, and the section you are reading marked in "On this page". The pages read fine without it.
 (() => {
   // Copy buttons show only where the clipboard can be written.
   if (navigator.clipboard) {
@@ -122,6 +122,29 @@
       frame = requestAnimationFrame(fitTables);
     });
     document.fonts?.ready.then(fitTables);
+  }
+
+  // Back to top. It shows once the page is a screen down, its ring follows how far down you are, and near the end it
+  // rises above the footer so the footer links stay clear.
+  const up = document.querySelector(".to-top");
+  if (up) {
+    const ring = up.querySelector(".to-top-ring");
+    const foot = document.querySelector(".foot");
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const max = document.documentElement.scrollHeight - innerHeight;
+      up.classList.toggle("on", scrollY > innerHeight * 0.8);
+      ring.style.strokeDashoffset = String(100 - 100 * (max > 0 ? Math.min(1, scrollY / max) : 0));
+      up.style.setProperty("--lift", `${foot ? Math.max(0, innerHeight - foot.getBoundingClientRect().top) : 0}px`);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    addEventListener("scroll", schedule, { passive: true });
+    addEventListener("resize", schedule);
+    up.addEventListener("click", () => scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
   }
 
   // "On this page" follows the section nearest the top of the screen.

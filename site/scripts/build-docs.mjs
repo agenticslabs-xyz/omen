@@ -252,6 +252,13 @@ ${html}
         ${onThisPage}
       </aside>
     </div>
+    <button type="button" class="to-top" aria-label="Back to top">
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle class="to-top-track" cx="24" cy="24" r="23.25" pathLength="100" />
+        <circle class="to-top-ring" cx="24" cy="24" r="23.25" pathLength="100" />
+        <path class="to-top-arrow" d="M24 31V17M18 23l6-6 6 6" />
+      </svg>
+    </button>
     <footer class="foot">
       <div class="foot-in">
         <a href="${REPO}" target="_blank" rel="noreferrer" class="foot-link">GitHub</a>

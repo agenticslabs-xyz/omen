@@ -84,6 +84,7 @@ export default function App() {
       <Clm />
       <Specs cfg={cfg} live={live} model={model} art={art} stepCu={stepCu} last={last} />
       <Footer cfg={cfg} slot={live.slot} />
+      <ToTop />
       <WalletPicker />
     </div>
   );
@@ -872,6 +873,48 @@ function Addr({ cfg, id }) {
     <a href={explorer(cfg, 'address', id)} target="_blank" rel="noreferrer" className="hash link">
       {id}
     </a>
+  );
+}
+
+// Back to top. It shows once the page is a screen down, its ring follows how far down you are, and near the end it
+// rises above the footer so the footer links stay clear.
+function ToTop() {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    const ring = el.querySelector('.to-top-ring');
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const y = window.scrollY;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      el.classList.toggle('on', y > window.innerHeight * 0.8);
+      ring.style.strokeDashoffset = String(100 - 100 * (max > 0 ? Math.min(1, y / max) : 0));
+      const foot = document.querySelector('.foot');
+      const lift = foot ? Math.max(0, window.innerHeight - foot.getBoundingClientRect().top) : 0;
+      el.style.setProperty('--lift', `${lift}px`);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  const toTop = () => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  return (
+    <button ref={ref} type="button" className="to-top" aria-label="Back to top" onClick={toTop}>
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle className="to-top-track" cx="24" cy="24" r="23.25" pathLength="100" />
+        <circle className="to-top-ring" cx="24" cy="24" r="23.25" pathLength="100" />
+        <path className="to-top-arrow" d="M24 31V17M18 23l6-6 6 6" />
+      </svg>
+    </button>
   );
 }
 
