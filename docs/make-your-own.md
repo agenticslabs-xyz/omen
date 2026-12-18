@@ -2,15 +2,16 @@
 
 This guide takes you from a new character to a model that answers questions on Solana devnet, with the same program, relayer and site that run Omen-1. Omen-1 went through every step here, so his files are a working example at each one.
 
-The model is a small character GRU behind a topic router. The router picks what a question is about, and the GRU writes one of that topic's answers in its own way, filling in live values from the chain as it goes. It learns your answers closely, so the character you write is the character you get.
+The model is a small character GRU behind a topic router. The router picks what a question is about, and the GRU writes one of that topic's answers in its own way, filling in live values from the chain as it goes. It learns your answers closely, so what you write in the corpus is what people read.
 
 ## What you need
 
 - Docker, for building the program and for training. The training image uses PyTorch on the CPU, so no GPU is needed.
 - Node 20 or later.
+- The Solana CLI, for deploying the program and funding the payer.
 - A Cloudflare account for the relayer and the site. Wrangler comes with `npm install` in `worker/`.
 - An RPC provider for the relayer, because the public devnet endpoint refuses requests from Workers.
-- About 3 devnet SOL for a model the size of Omen-1.
+- About 3 devnet SOL for a model the size of Omen-1. `solana airdrop` gives a little at a time on devnet.
 
 Most of that goes to rent. These are Omen-1's accounts on devnet, and the weights scale with the size of your model.
 
@@ -143,18 +144,34 @@ To score the model on questions it never saw, write held-out sets like `scripts/
 
 The picture network and the song GRU read the mind the writer leaves behind, so build them after the writer and build them again whenever it changes. The steps are in the [README](../README.md#art), with your weights in place of `omen-v7.bin` and `out/mine-art.bin` in place of `out/omen-art.bin`. The song GRU learns melody from the CRÉ corpus, which is CC BY 4.0, so credit it if you ship songs. The words the art is named with are in `model/song/names.json`, and you can change them.
 
-## 3. Deploy the program
+## 3. Give it its own name
+
+A few names are fixed in the code and still say Omen-1. Change them before you deploy, because the program and the collection carry them on chain.
+
+| Where | What |
+|---|---|
+| `program/src/gallery.rs` | `COLLECTION_NAME`, the collection's name |
+| `web/nft.js` | The symbol, collection name and descriptions wallets show |
+| `program/src/lib.rs`, `web/omen.js` and `scripts/cli.mjs` | The `OMEN-1` tag that starts the program's log lines and `OMEN-5 EVIDENCE`, which marks the evidence record. The site, relayer and command line read both, so change all three files together or leave the tags as they are. |
+
+## 4. Deploy the program
+
+Make a payer and fund it, then build and deploy.
 
 ```sh
+mkdir -p keys
+node scripts/cli.mjs keygen keys/payer.json
+solana airdrop 2 <payer address> --url devnet
+
 docker build -t omen-solana -f docker/solana.Dockerfile docker
 docker run --rm -v "$PWD/program:/work" -w /work omen-solana cargo build-sbf
 solana address -k program/target/deploy/solana_model-keypair.json
-solana program deploy --url devnet --keypair <payer.json> program/target/deploy/solana_model.so
+solana program deploy --url devnet --keypair keys/payer.json program/target/deploy/solana_model.so
 ```
 
-The first build makes a keypair for the program, and its address is your program id. The program has no fixed id, so nothing else needs to change. The payer that deploys it becomes the upgrade authority, which the gallery needs in the next step.
+The first build makes a keypair for the program, and its address is your program id. The program has no fixed id, so nothing else needs to change. The payer that deploys it becomes the upgrade authority, which the gallery needs in the next step. `keygen` prints each key's address.
 
-## 4. Put the model on chain
+## 5. Put the model on chain
 
 Make keypairs for the weights and art accounts, then upload both with the same payer. The program only accepts art uploaded by the authority that uploaded the weights.
 
@@ -184,7 +201,7 @@ node scripts/cli.mjs ask --rpc <url> --program <program id> --model <weights id>
 
 Keep the keypairs in `keys/`, which git ignores. Anyone with the payer key can spend its SOL, and anyone with the upgrade authority can change the program.
 
-## 5. Run the relayer and the site
+## 6. Run the relayer and the site
 
 The relayer pays the fees so visitors need no wallet, and it serves the site from the same Worker. Copy the `[env.devnet]` block in `worker/wrangler.toml` and fill in your own values.
 
@@ -192,7 +209,7 @@ The relayer pays the fees so visitors need no wallet, and it serves the site fro
 |---|---|
 | `routes` | Your domain |
 | `ALLOWED_ORIGIN` | Your site's origin |
-| `PROGRAM_ID`, `MODEL_ID`, `ART_ID` | The ids from steps 3 and 4 |
+| `PROGRAM_ID`, `MODEL_ID`, `ART_ID` | The ids from steps 4 and 5 |
 | `LETTERS_PER_STEP` | Letters per step transaction. Two fit in a transaction at H 176. |
 | `ASKS_PER_HOUR`, `MINTS_PER_HOUR` | Limits per visitor |
 
@@ -208,16 +225,6 @@ npx wrangler deploy --env devnet
 
 The relayer's schedule runs every minute. It writes the journal when the program allows the next entry, and every 30 minutes it closes replies nobody finished.
 
-## 6. Give it its own name
-
-A few names are fixed in the code and still say Omen-1. Change them before you deploy, because the program's copy goes on chain.
-
-| Where | What |
-|---|---|
-| `program/src/gallery.rs` | `COLLECTION_NAME`, the collection's name |
-| `web/nft.js` | The symbol, collection name and descriptions wallets show |
-| `program/src/lib.rs` and `web/omen.js` | The `OMEN-1` tag at the start of log lines. `web/omen.js` reads those lines, so change both together. |
-
 ## Test on a local validator
 
 The `local-short-gap` feature lets journal entries open a minute apart. Build it into its own folder so it never sits where the deploy build goes, and never deploy it. Minting needs the Core NFT program on the validator, so copy it from devnet first.
@@ -227,9 +234,9 @@ docker run --rm -v "$PWD/program:/work" -w /work omen-solana cargo build-sbf --f
 mkdir -p program/target/ext
 solana program dump --url devnet CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d program/target/ext/core.so
 
-docker run --rm -p 8899:8899 -p 8900:8900 -v "$PWD/program:/w" omen-solana sh -c 'solana-test-validator --reset --bind-address 0.0.0.0 --mint <payer address> --upgradeable-program <program id> /w/target/local-short-gap/solana_model.so <payer address> --bpf-program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d /w/target/ext/core.so'
+docker run --rm -p 8899:8899 -p 8900:8900 -v "$PWD/program:/w" omen-solana sh -c 'solana-test-validator --reset --limit-blockstore-size 10000 --bind-address $(hostname -i) --mint <payer address> --upgradeable-program <program id> /w/target/local-short-gap/solana_model.so <payer address> --bpf-program CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d /w/target/ext/core.so'
 ```
 
-The validator funds your payer and loads the program with your payer as its upgrade authority. Use `--rpc http://127.0.0.1:8899` for every command in step 4. Then run the relayer with `npx wrangler dev` without `--env`, and the site with `npm run dev`.
+The validator funds your payer and loads the program with your payer as its upgrade authority. Use `--rpc http://127.0.0.1:8899` for every command in step 5. Then run the relayer with `npx wrangler dev` without `--env`, and the site with `npm run dev`.
 
 Against that build, start the relayer with `--test-scheduled --var JOURNAL_GAP_SECS:60` and trigger the schedule at `/__scheduled`.
