@@ -53,8 +53,16 @@ function render(page) {
   let src = fs.readFileSync(path.join(ROOT, page.file), "utf8").replace(/\r\n/g, "\n");
   // The README's banner is for GitHub. The site has the real thing on its front page.
   src = src.replace(/^<p align="center"><img[^\n]*<\/p>\n+/, "");
+  // Lines meant only for GitHub, such as the link to these pages and the note the site's footer already carries.
+  src = src.replace(/<!-- github-only -->[\s\S]*?<!-- \/github-only -->\n*/g, "");
   // On the site the overview is the engine's page, so its title says so.
   if (page.file === "README.md") src = src.replace(/^# Omen\n/m, "# Omen engine\n");
+  // The README sends people to this site to talk to Omen-1. Here they are already on it, so the line points home.
+  if (page.file === "README.md") {
+    const github = "Omen-1 is the first CLM built on the engine, and you can talk to him at [omen.agenticslabs.xyz](https://omen.agenticslabs.xyz) on devnet. Ask him something, ask him to draw or sing, and check his answer in your browser.";
+    if (!src.includes(github)) throw new Error("README.md: the Omen-1 line changed, so update its web version in build-docs.mjs");
+    src = src.replace(github, "Omen-1 is the first CLM built on the engine. [Talk to him](https://omen.agenticslabs.xyz/) on devnet, ask him to draw or sing, and check his answer in your browser.");
+  }
   const ids = new Map();
   const headings = [];
   let title = "";
