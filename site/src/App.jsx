@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { LuActivity, LuAudioLines, LuBinary, LuBlocks, LuBrain, LuBrainCircuit, LuCaseUpper, LuCircleCheck, LuCircleX, LuCode, LuCog, LuCpu, LuDatabase, LuFingerprint, LuGlobe, LuImage, LuLayers, LuMessageSquare, LuPalette, LuPenLine, LuRadio, LuRoute, LuScale, LuScanSearch, LuTag } from 'react-icons/lu';
-import Orb, { orb } from './components/Orb.jsx';
+import { orb } from './components/orb-bus.js';
+
+// The sphere brings three.js, the largest part of the page, so it loads after the first paint.
+const Orb = lazy(() => import('./components/Orb.jsx'));
 import { useConfig, useLive, useProgramFeed, useJournal, useGallery, explorer, ask, recomputeFromLogs, findEvidenceSig, loadModel, loadArt } from './lib/chain.js';
 import { WalletPicker, WalletChip } from './components/Wallet.jsx';
 import ArtPanel, { primeAudio } from './components/Art.jsx';
@@ -70,9 +73,11 @@ export default function App() {
 
   return (
     <div className="page">
-      <Top cfg={cfg} hasJournal={!!journal?.entries.length} />
+      <Top cfg={cfg} />
       <section className="hero" id="top">
-        <Orb className="hero-orb" fit={slotRef} />
+        <Suspense fallback={null}>
+          <Orb className="hero-orb" fit={slotRef} />
+        </Suspense>
         <Talk cfg={cfg} error={error} feed={feed} live={live} mood={mood} gallery={gallery} art={art} busyRef={busyRef} slotRef={slotRef} onDone={setLast} />
       </section>
       <Journal cfg={cfg} j={journal} art={art} />
@@ -107,9 +112,11 @@ function useReveal(more) {
   }, [more]);
 }
 
-function Top({ cfg, hasJournal }) {
+function Top({ cfg }) {
   const [menu, setMenu] = useState(false);
-  const links = [hasJournal && ['#journal', 'Journal'], ['#specs', 'Specs'], site.github && [site.github, 'GitHub']].filter(Boolean);
+  // Everything in the bar is there from the first paint, so nothing shifts when the config and the journal arrive.
+  // A model without a journal or a gallery drops those parts once its config says so.
+  const links = [(!cfg || cfg.journal) && ['#journal', 'Journal'], ['#specs', 'Specs'], ['/docs/', 'Docs'], site.github && [site.github, 'GitHub']].filter(Boolean);
   // The phone menu closes on a link, on Escape and on a tap anywhere else.
   useEffect(() => {
     if (!menu) return undefined;
@@ -143,7 +150,7 @@ function Top({ cfg, hasJournal }) {
       <nav className="top-nav" aria-label="Sections">
         {links.map(link)}
       </nav>
-      {cfg?.gallery && <WalletChip />}
+      {(!cfg || cfg.gallery) && <WalletChip />}
       <button type="button" className={`menu-btn ${menu ? 'is-open' : ''}`} onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-controls="menu" aria-label={menu ? 'Close menu' : 'Open menu'}>
         <span />
         <span />

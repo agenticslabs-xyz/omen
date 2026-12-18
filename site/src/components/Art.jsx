@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { orb } from './Orb.jsx';
+import { orb } from './orb-bus.js';
 import FlipCard, { CardBack } from './FlipCard.jsx';
 import { explorer, short, canMint, mint } from '../lib/chain.js';
 import { mintedFor } from '../lib/claim.js';

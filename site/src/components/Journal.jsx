@@ -95,7 +95,8 @@ export default function Journal({ cfg, j, art }) {
   const now = useNow(j);
   const entries = j?.entries ?? [];
   const e = entries.find((x) => x.number === pick) ?? entries[0];
-  if (!e) return null;
+  // Until the first entry is read, an empty anchor keeps the Journal link in the top bar pointing somewhere.
+  if (!e) return <div id="journal" />;
   // What Omen lived through since the entry before: the questions and art requests it answered, and how far its
   // hidden state moved.
   const readings = [

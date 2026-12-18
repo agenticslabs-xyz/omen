@@ -4,24 +4,9 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 
-// Anything on the page can drive the core through this.
-const listeners = new Set();
-export const orb = {
-  emit(kind, value) {
-    for (const l of listeners) l(kind, value);
-  },
-  pulse: (n = 1) => orb.emit('pulse', n), // a transaction landed
-  flash: () => orb.emit('flash'), // a live chain value was read
-  think: (level) => orb.emit('think', level), // 0 idle, 1 hearing, 2 writing
-  state: (h) => orb.emit('state', h), // Omen's hidden state, Int8Array
-  mood: (name) => orb.emit('mood', name), // the mood of Omen's latest journal entry, such as 'QUIET'
-  fit: () => orb.emit('fit'), // the layout around the sphere changed
-  // Another screen takes the sphere: it moves into host and sits behind rect(), at scale times its size.
-  borrow: (host, rect, scale) => orb.emit('borrow', { host, rect, scale }),
-  // The borrowing screen is closing: the sphere flies back over the hero's place, still drawn on that screen.
-  homeward: () => orb.emit('home'),
-  giveBack: () => orb.emit('return'),
-};
+import { orb } from './orb-bus.js';
+
+export { orb };
 
 const GROUPS = 64;
 // How each journal mood moves the sphere while it is idle: the pace of its motion and how much it glows.
@@ -390,7 +375,7 @@ export default function Orb({ className = '', fit }) {
         }
       }
     };
-    listeners.add(onEvent);
+    const off = orb.on(onEvent);
 
     // Where the camera should be. When the slot moves, the sphere glides there over a few frames.
     let W = 1, H = 1;
@@ -486,7 +471,7 @@ export default function Orb({ className = '', fit }) {
 
     return () => {
       cancelAnimationFrame(raf);
-      listeners.delete(onEvent);
+      off();
       ro.disconnect();
       io.disconnect();
       el.removeEventListener('pointermove', onMove);

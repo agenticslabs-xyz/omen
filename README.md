@@ -6,6 +6,8 @@ Omen is an open source engine for running language models inside a Solana progra
 
 We call it a Consensus Language Model, or CLM. The model runs as part of the network's normal state transitions, so every validator arrives at the same result.
 
+Omen-1 is the first CLM built on the engine, and you can talk to him at [omen.agenticslabs.xyz](https://omen.agenticslabs.xyz) on devnet. Ask him something, ask him to draw or sing, and check his answer in your browser.
+
 ## What a model can do
 
 - It has its own personality. A router identifies the topic of a question, then a GRU writes the answer two letters per transaction. You write the personality, and the engine turns it into training data.
@@ -28,6 +30,8 @@ npm run deploy-model -- characters/my-bot --rpc <url> --program <program id> --p
 You'll need Node 20, Docker and the Solana CLI. The [getting started guide](docs/getting-started.md) walks you through setting everything up on a local validator in around 30 minutes.
 
 ## Documentation
+
+The guides are also on the web at [omen.agenticslabs.xyz/docs](https://omen.agenticslabs.xyz/docs/).
 
 | Guide | Covers |
 |---|---|
