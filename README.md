@@ -44,11 +44,6 @@ The guides are also on the web at [omen.agenticslabs.xyz/docs](https://omen.agen
 | [How it works](docs/how-it-works.md) | Accounts, transactions, the journal, the collection and checking answers |
 | [Omen-1](docs/omen-1.md) | The first model on the engine, its addresses and how to rebuild it |
 
-## Omen-1
-
-Omen-1 is the first model running on the Omen engine. He talks about Solana, draws, writes music and keeps a journal. You can try him on devnet at [omen.agenticslabs.xyz](https://omen.agenticslabs.xyz).
-
-His personality, knowledge and answers are defined in [characters/omen-1/character.mjs](characters/omen-1/character.mjs).
 
 ## Repository
 
