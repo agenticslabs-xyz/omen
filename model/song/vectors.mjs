@@ -1,4 +1,4 @@
-// Test vectors for program/tests/art.rs: Omen minds and the picture, song and names the reference gives.
+// Test vectors for program/tests/art.rs: model minds and the picture, song and names the reference gives.
 // One line per case, fields split by "|":
 // mind hex | slot | index | epoch | input hex | pixels hex | notes hex | mode | tonic | seed | picture name | song name
 // usage: node model/song/vectors.mjs <art.bin> <states.json> <out.txt>

@@ -2,10 +2,10 @@
 // solana-model command line.
 //
 //   node scripts/cli.mjs keygen <file>
-//   node scripts/cli.mjs upload  --rpc URL --program ID --payer KEYPAIR --blob model/out/model.bin [--model KEYPAIR]
+//   node scripts/cli.mjs upload  --rpc URL --program ID --payer KEYPAIR --blob build/<name>/weights.bin [--model KEYPAIR]
 //   node scripts/cli.mjs info    --rpc URL --model ID
 //   node scripts/cli.mjs run     --rpc URL --program ID --model ID --payer PUBKEY_OR_KEYPAIR [--prompt TEXT] [--n 100] [--seed 1] [--tau 205] [--per 2]
-//   node scripts/cli.mjs verify  --rpc URL --program ID --model ID --payer ... --vectors model/out/model.vectors.json
+//   node scripts/cli.mjs verify  --rpc URL --program ID --model ID --payer ... --vectors build/<name>/weights.vectors.json
 //   node scripts/cli.mjs boot    --rpc URL --program ID --model ID --payer KEYPAIR
 //   node scripts/cli.mjs ask     --rpc URL --program ID --model ID --payer KEYPAIR [--art ID] [--parallel 6] [--claim KEYPAIR] QUESTION...
 //   node scripts/cli.mjs gallery-init --rpc URL --program ID --payer UPGRADE_AUTHORITY_KEYPAIR --uri https://host/nft
@@ -99,7 +99,15 @@ async function upload(o) {
     fees++;
     acc = await rpc.getAccount(model.address);
   }
-  if (acc.data[4] === 1) { console.log("model already frozen"); return; }
+  // An account that already exists must be this blob's, so a new build never quietly keeps the old weights.
+  const want0 = crypto.createHash("sha256").update(blob).digest("hex");
+  if (acc.data.length !== space) throw new Error(`${model.address} already holds a different model (${acc.data.length - HDR} bytes). Use a new keypair for this one.`);
+  if (acc.data[4] === 1) {
+    const stored = Buffer.from(acc.data.subarray(48, 80)).toString("hex");
+    if (stored !== want0) throw new Error(`${model.address} is frozen with a different model (sha256 ${stored}). Use a new keypair for this one.`);
+    console.log(`model already frozen with this blob: ${model.address}`);
+    return;
+  }
   const onchain = acc.data.subarray(HDR);
   const todo = [];
   for (let off = 0; off < blob.length; off += CHUNK) {

@@ -29,7 +29,7 @@ function stats(seqs) {
 const sung = states.map((h) => { const r = sing(art, h); return { s: r.notes.map((c) => art.song.vocab[c]).join(""), mode: r.cls, tonic: r.tonic }; });
 const real = data.phrases.map((p) => ({ s: p.s, mode: Math.floor(p.cls / 3) }));
 console.log("real tunes ", stats(real));
-console.log("Omen sings ", stats(sung));
+console.log("model sings ", stats(sung));
 console.log("modes", art.sng.labels.map((l, i) => `${l} ${sung.filter((x) => x.mode === i).length}`).join(", "), "distinct", new Set(sung.map((x) => x.s)).size, "of", sung.length);
 for (const x of sung.slice(0, 6)) console.log(art.sng.labels[x.mode].padEnd(10), x.s);
 // Close states should still differ: the same answer from a slightly different mind.

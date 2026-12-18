@@ -1,4 +1,4 @@
-// Sets the thresholds Omen names its art by, from the pictures and songs real states give, so every adjective and
+// Sets the thresholds a model names its art by, from the pictures and songs real states give, so every adjective and
 // noun group comes up. Then prints sample names. Rebuild the art blob after this (build_art.py reads names.json).
 // usage: node model/song/names.mjs <art.bin> <states.json> [model/song/names.json]
 import fs from "node:fs";

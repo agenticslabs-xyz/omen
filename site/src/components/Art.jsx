@@ -6,6 +6,7 @@ import { explorer, short, canMint, mint } from '../lib/chain.js';
 import { mintedFor } from '../lib/claim.js';
 import { pickWallet, useWallet } from '../lib/wallet.js';
 import { melody } from '../../../web/art.js';
+import { songDots } from '../../../web/nft.js';
 
 const SIZE = 32;
 // The sphere's colours, purple through blue to cyan.
@@ -267,34 +268,13 @@ function Signal({ art, song, at, tall, live }) {
   );
 }
 
-// The song in a square: its eight bars stacked as eight rows, high notes a little higher within their row.
-// A note held past the end of a bar carries on at the start of the next row.
-function Bars({ art, song, at }) {
-  const steps = art.art.sng.steps;
-  const per = 8, rows = Math.ceil(steps / per);
-  const S = 160, rowH = S / rows, cellW = S / per;
-  const notes = notesOf(art, song);
-  const parts = [];
-  notes.forEach((n, i) => {
-    let p = n.pos, left = n.len;
-    while (left > 0) {
-      const row = Math.floor(p / per), col = p % per, len = Math.min(left, per - col);
-      parts.push({ i, row, col, len, k: n.k, pos: p });
-      p += len;
-      left -= len;
-    }
-  });
-  return (
-    <svg className="art-bars" viewBox={`0 0 ${S} ${S}`} aria-hidden="true">
-      {parts.map((b, j) => {
-        const on = at === b.i;
-        const [r, g, bl] = colour(b.pos / steps);
-        const y = b.row * rowH + rowH / 2 - (b.k / RANGE - 0.5) * rowH * 0.8;
-        const op = on ? 1 : at >= 0 ? (b.i < at ? 0.55 : 0.22) : 0.85;
-        return <rect key={j} x={b.col * cellW + 1.5} y={y - 2.5} width={b.len * cellW - 3} height="5" rx="2.5" fill={on ? '#fff' : `rgb(${r},${g},${bl})`} opacity={op} className={on ? 'on' : undefined} style={{ animationDelay: `${(b.pos % 8) * 60}ms` }} />;
-      })}
-    </svg>
-  );
+// The song in a square, in the same dots as a picture: a note over a faint trace of the melody, the note playing lit.
+// The wallet image of a minted song is the same dots.
+const ALL_ROWS = new Uint8Array(SIZE).fill(1);
+function SongDots({ art, song, at }) {
+  const n = song.notes.length;
+  const px = useMemo(() => songDots(art.art.song.vocab, song.notes.slice(0, n), art.art.sng.steps, at), [art, song.notes, n, at]);
+  return <Dots px={px} known={ALL_ROWS} instant />;
 }
 
 // ---- the art screen ----
@@ -448,9 +428,6 @@ function View({ cfg, check, ex, said, art, a, px, known, status, complete, live,
           ) : (
             <>
               <Signal art={art} song={a} at={playing ? at : -1} live={!complete} tall />
-              <span className="art-canvas art-mini art-score">
-                <Bars art={art} song={a} at={playing ? at : -1} />
-              </span>
             </>
           )}
         </div>
@@ -553,7 +530,7 @@ export default function ArtPanel({ cfg, check, art, ex, show, live, said }) {
   return (
     <div className={`art is-on ${complete && !live ? 'is-ready' : ''}`}>
       <button type="button" className={`art-thumb ${a.draws ? '' : 'is-song'}`} ref={thumb} onClick={() => setOpen(true)} aria-label={(a.draws ? a.picName : a.songName) || (a.draws ? 'Open the picture' : 'Open the song')} title={(a.draws ? a.picName : a.songName) || undefined} key={ex.startedAt}>
-        {a.draws ? <Dots px={px} known={known} /> : <span className="art-canvas art-mini"><Bars art={art} song={a} at={playing ? at : -1} /></span>}
+        {a.draws ? <Dots px={px} known={known} /> : <SongDots art={art} song={a} at={playing ? at : -1} />}
       </button>
       <div className="art-row">
         {a.sings && complete ? (

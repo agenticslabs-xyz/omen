@@ -1,7 +1,7 @@
-"""Pack Omen's art blob: the song head (quantized GRU1), its start settings (SNG1), the picture network (PIC1) and
-the words Omen names its art with (NAM1). Layout in web/art.js. The integer song GRU is quant.py's, unchanged.
+"""Pack the art blob: the song head (quantized GRU1), its start settings (SNG1), the picture network (PIC1) and
+the words a model names its art with (NAM1). Layout in web/art.js. The integer song GRU is quant.py's, unchanged.
 
-usage: python build_art.py --ckpt data/song/song.pt --pic data/song/pic.bin --names song/names.json --out out/omen-art.bin
+usage: python model/song/build_art.py --ckpt build/<name>/art/song.pt --pic build/<name>/art/pic.bin --names build/<name>/art/names.json --out build/<name>/art.bin
 """
 import argparse, hashlib, json, os, struct, sys
 import numpy as np
@@ -10,7 +10,7 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from quant import QModel  # noqa: E402
 
-# Keys Omen can sing in, as MIDI root notes: D, G, A, E and C, the usual keys for these tunes.
+# Keys a model can sing in, as MIDI root notes: D, G, A, E and C, the usual keys for these tunes.
 TONICS = [62, 67, 69, 64, 60]
 
 

@@ -1,23 +1,24 @@
-// Omen-1 relayer. Pays the fees so visitors never need a wallet.
+// The relayer. Pays the fees so visitors never need a wallet. Omen-1 runs on this, and so can any model built with the
+// engine: everything about the model comes from the settings below.
 //
-// It only ever signs Omen's own instructions: ask, step (writing, drawing and singing), absorb, expire, the journal's
+// It only ever signs the program's own instructions: ask, step (writing, drawing and singing), absorb, expire, the journal's
 // and mint. A mint also needs the claim key the visitor's browser made when it asked, so the relayer cannot mint on
 // its own and nobody else can mint someone's art.
 // Absorb closes the reply and the rent comes back here. Each request makes a few RPC calls, which keeps it inside the
 // Workers subrequest limit. The browser watches the reply account itself.
 //
-// The cron runs every minute. It writes Omen's journal: when the program allows the next entry it opens one, then
+// The cron runs every minute. It writes the model's journal: when the program allows the next entry it opens one, then
 // steps it in batches over the next runs until it can absorb it. Every 30 minutes it also closes abandoned replies.
 //
 // Secrets and settings (wrangler.toml [vars] and .dev.vars):
 //   RELAYER_KEY   JSON keypair array of the fee payer
 //   RPC_URL       Solana RPC the relayer sends to
-//   PROGRAM_ID    Omen's program
-//   MODEL_ID      Omen's frozen weights account
-//   ART_ID        Omen's frozen art account, the picture and song heads (optional; replies then stop at the text)
+//   PROGRAM_ID    the engine's program
+//   MODEL_ID      the model's frozen weights account
+//   ART_ID        the model's frozen art account, the picture and song heads (optional; replies then stop at the text)
 //   CLUSTER       devnet, localnet ...
 //   PUBLIC_RPC    RPC the site should read from (optional, defaults to RPC_URL)
-//   PUBLIC_WS     websocket the site streams Omen's logs from (optional, derived from PUBLIC_RPC by the site)
+//   PUBLIC_WS     websocket the site streams the program's logs from (optional, derived from PUBLIC_RPC by the site)
 //   ASKS_PER_HOUR per visitor (optional, default 10)
 //   LETTERS_PER_STEP characters each step transaction writes (optional, default 1). Must fit 1,400,000 units.
 //   ALLOWED_ORIGIN the site origin allowed to call the relayer from a browser (optional, any origin when unset)
@@ -26,6 +27,9 @@
 //   ASK_LIMIT, STEP_LIMIT, MINT_LIMIT Cloudflare rate limit bindings, per visitor (optional, see wrangler.toml)
 //   MINTS_PER_HOUR per visitor (optional, default 6)
 //   SITE_URL      the site's address, for NFT metadata (optional, defaults to the request's origin)
+//   NAME          the model's name, in messages and NFT metadata (optional, Omen-1)
+//   COLLECTION_NAME, SYMBOL the collection's name and symbol in NFT metadata (optional, OMEN-1 and OMEN). The name
+//                 must match COLLECTION_NAME in program/src/gallery.rs.
 //
 // The collection's files are served from /nft: collection.json and collection.png, then {mind}/{reply index} for a
 // piece's metadata and {mind}/{reply index}.png and .wav for its picture or score and its song.
@@ -36,6 +40,7 @@ import * as omen from "../../web/omen.js";
 import * as nft from "../../web/nft.js";
 
 const STEP_BATCH = 8;
+const brand = (env) => ({ name: env.NAME || nft.BRAND.name, collection: env.COLLECTION_NAME || nft.BRAND.collection, symbol: env.SYMBOL || nft.BRAND.symbol });
 const STEP_COOLDOWN_MS = 600;
 const lastStep = new Map(); // reply -> time of the last batch, per isolate
 let cached; // per isolate
@@ -98,10 +103,10 @@ async function sendAll(rpc, s, ixLists, blockhash) {
 async function handleAsk(req, env, s, rpc) {
   const ip = req.headers.get("cf-connecting-ip") || "local";
   if (!(await underLimit(env.ASK_LIMIT, ip))) return json({ error: "Too many questions at once. Try again in a minute." }, 429);
-  if (!allow(ip, Number(env.ASKS_PER_HOUR || 10))) return json({ error: "Too many questions this hour. Omen will still be here later." }, 429);
+  if (!allow(ip, Number(env.ASKS_PER_HOUR || 10))) return json({ error: `Too many questions this hour. ${brand(env).name} will still be here later.` }, 429);
   const body = await req.json().catch(() => ({}));
   const q = String(body.q || "").replace(/\s+/g, " ").trim().slice(0, omen.MAX_QUERY);
-  if (!q) return json({ error: "Ask Omen something." }, 400);
+  if (!q) return json({ error: `Ask ${brand(env).name} something.` }, 400);
   // The public key the browser made, which may mint the reply's art later. Optional.
   let claim = null;
   try { if (body.claim) claim = b58decode(String(body.claim)); } catch { claim = null; }
@@ -111,8 +116,8 @@ async function handleAsk(req, env, s, rpc) {
     const mind = omen.parseMind(acc.data, s.H);
     const [reply, bump] = await omen.replyAddress(s.program, s.mind, mind.asks);
     const blockhash = await rpc.blockhash();
-    // The journal lets Omen say how it last felt and the gallery what his collection holds. An address in the question
-    // is passed too, so Omen can read it.
+    // The journal lets the model say how it last felt and the gallery what its collection holds. An address in the question
+    // is passed too, so the model can read it.
     const named = omen.findAddress(q);
     const extra = [s.journal, s.gallery, ...(named ? [b58decode(named)] : [])];
     const { tx, signature } = await signTx(s.payer, omen.withBudget(omen.askIx(s.program, s.mind, reply, bump, s.model, s.payer.pubkey, q, extra, claim), omen.ASK_UNITS), blockhash);
@@ -121,7 +126,7 @@ async function handleAsk(req, env, s, rpc) {
       await rpc.call("sendTransaction", [tx, { encoding: "base64", preflightCommitment: "confirmed" }]);
       return json({ reply: b58encode(reply), index: mind.asks, signature });
     } catch (e) {
-      if (attempt === 2) return json({ error: "Omen is busy. Try again in a moment." }, 503);
+      if (attempt === 2) return json({ error: `${brand(env).name} is busy. Try again in a moment.` }, 503);
       await new Promise((r) => setTimeout(r, 400));
     }
   }
@@ -141,9 +146,9 @@ async function handleStep(req, env, s, rpc) {
   // Missing means either not visible to this RPC yet, right after /ask, or already absorbed and closed.
   // The page knows which: it has seen the reply finish or it has not.
   if (!acc) return json({ done: false, wait: true, missing: true, signatures: [] });
-  if (acc.owner !== b58encode(s.program)) return json({ error: "not an Omen reply" }, 404);
+  if (acc.owner !== b58encode(s.program)) return json({ error: "not a reply from this model" }, 404);
   const r = omen.parseReply(acc.data, s.H);
-  if (r.mind !== b58encode(s.mind)) return json({ error: "not an Omen reply" }, 404);
+  if (r.mind !== b58encode(s.mind)) return json({ error: "not a reply from this model" }, 404);
   const blockhash = await rpc.blockhash();
   if (r.phase === 2) {
     // Absorb folds the reply into the mind, logs the evidence, closes the account and refunds the rent to us.
@@ -182,7 +187,7 @@ async function sweep(env) {
   return old.length;
 }
 
-// Omen's journal. The program decides when an entry may open (journal.GAP_SECS after the last) and what mood it has;
+// The model's journal. The program decides when an entry may open (journal.GAP_SECS after the last) and what mood it has;
 // this only keeps it moving. One run opens an entry or moves the open one along for up to JOURNAL_RUN_MS, a batch of
 // steps at a time, then absorbs it when it is done. A round makes at most 3 RPC requests, so a run stays far inside the
 // Workers subrequest limit. An entry takes about 120 steps, so it is written within a few runs.
@@ -269,7 +274,7 @@ async function handleMint(req, env, s, rpc) {
     if (!(await underLimit(env.MINT_LIMIT, ip))) return json({ error: "Too many mints at once. Try again in a minute." }, 429);
     const g = await rpc.getAccount(b58encode(s.gallery));
     const rec = g && galleryRecord(g.data, b58encode(mind), index);
-    if (!rec) return json({ error: "Omen no longer keeps this one for minting." }, 404);
+    if (!rec) return json({ error: `${brand(env).name} no longer keeps this one for minting.` }, 404);
     if (rec.minted) return json({ error: "This one has been minted already." }, 409);
     if (rec.claim !== b58encode(claim)) return json({ error: "Only the person who asked for this can mint it." }, 403);
     const blockhash = await rpc.blockhash();
@@ -338,7 +343,7 @@ async function handleNft(req, env, s, rpc, url) {
     return res;
   };
   const path = url.pathname.slice(5);
-  if (path === "collection.json") return send(JSON.stringify(nft.collectionMetadata({ base, site, cluster })), "application/json", false);
+  if (path === "collection.json") return send(JSON.stringify(nft.collectionMetadata({ base, site, cluster, brand: brand(env) })), "application/json", false);
   if (path === "collection.png") return send(await nft.png(nft.collectionRgb()), "image/png", true);
   const m = path.match(/^([1-9A-HJ-NP-Za-km-z]{32,44})\/(\d+)(\.png|\.wav)?$/);
   if (!m) return json({ error: "not found" }, 404);
@@ -351,9 +356,9 @@ async function handleNft(req, env, s, rpc, url) {
   const { ev, signature } = found;
   const a = ev.art;
   const art = await artModel(env, rpc);
-  if (m[3] === ".png") return send(await nft.png(a.draws ? nft.pictureRgb(a.px) : nft.scoreRgb(art.song.vocab, a.notes, art.sng.steps)), "image/png", true);
+  if (m[3] === ".png") return send(await nft.png(a.draws ? nft.pictureRgb(a.px) : nft.songRgb(art.song.vocab, a.notes, art.sng.steps)), "image/png", true);
   if (m[3] === ".wav") return a.sings ? send(nft.wav(art, a.notes, a.tonic), "audio/wav", true) : json({ error: "not found" }, 404);
-  return send(JSON.stringify(nft.metadata({ base, site, mind: m[1], index, ev, name, modes: art.sng.labels, evidence: signature, cluster })), "application/json", true);
+  return send(JSON.stringify(nft.metadata({ base, site, mind: m[1], index, ev, name, modes: art.sng.labels, evidence: signature, cluster, brand: brand(env) })), "application/json", true);
 }
 
 export default {

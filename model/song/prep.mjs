@@ -1,4 +1,4 @@
-// Turns the CRÉ tunes into training phrases for Omen's song head.
+// Turns the CRÉ tunes into training phrases for the song head.
 //
 // Only tunes in duple time (4/4, 2/2, 2/4) are used, on an eighth-note grid. Each step is either a new note,
 // written as its pitch relative to the tune's root, or "-" when the previous note carries on. Tunes are moved by

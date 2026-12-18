@@ -1,4 +1,4 @@
-// Builds the picture section (PIC1) of Omen's art blob. Its weights are fixed and seeded, not trained: a small
+// Builds the picture section (PIC1) of the art blob. Its weights are fixed and seeded, not trained: a small
 // pattern network turns any state into a picture, and nearby states give related pictures.
 // usage: node model/song/pic.mjs <states.json> <out.pic> [sheet.png]
 import fs from "node:fs";
@@ -107,10 +107,11 @@ export function sheet(pic, states, cols = 8, cell = 6) {
 if (process.argv[1]?.endsWith("pic.mjs")) {
   const [statesFile, out, sheetFile] = process.argv.slice(2);
   const opts = { ...PIC, ...JSON.parse(process.env.PIC || "{}") };
-  const sec = buildPic(opts);
+  const states = JSON.parse(fs.readFileSync(statesFile, "utf8"));
+  // The network reads the writer's state, so it takes the writer's hidden size from the states.
+  const sec = buildPic(opts, states[0].h.length);
   fs.writeFileSync(out, sec);
   const pic = parsePic(sec, 0, sec.length);
-  const states = JSON.parse(fs.readFileSync(statesFile, "utf8"));
   const pick = Array.from({ length: 48 }, (_, i) => Int8Array.from(states[(i * 47 + 5) % states.length].h));
   // Spread of the latent, to check the shift.
   const zs = pick.map((h) => { const z = []; for (let k = 0; k < pic.Z; k++) { let s = 0; for (let j = 0; j < pic.H; j++) s += pic.P[k * pic.H + j] * h[j]; z.push(s >> pic.sz); } return z; });

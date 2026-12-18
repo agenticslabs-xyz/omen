@@ -1,5 +1,17 @@
 {
-  "name": "omen",
+  "name": "omen-engine",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "description": "An engine for language models that run inside a Solana program",
+  "scripts": {
+    "new-character": "node scripts/new-character.mjs",
+    "build-model": "node scripts/build-model.mjs",
+    "deploy-model": "node scripts/deploy-model.mjs",
+    "check-model": "node scripts/check-model.mjs",
+    "omen": "node scripts/cli.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "Apache-2.0"
 }

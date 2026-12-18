@@ -1,10 +1,10 @@
-"""Train Omen's writer: a one-layer character GRU that starts each answer from a learned state for its topic.
+"""Train the writer: a one-layer character GRU that starts each answer from a learned state for its topic.
 
-The router picks the topic on chain. The writer's first state is tanh(E[topic]) plus a quarter of Omen's mind,
+The router picks the topic on chain. The writer's first state is tanh(E[topic]) plus a quarter of the model's mind,
 the state the previous reply ended in, so the mind still colours every answer. Training carries each batch row's
 final state into its next answer the same way.
 
-usage: python train_topic.py --topics data/v3/topics.json --hidden 128 --steps 6000 --out out/w128.pt
+usage: python model/train_topic.py --topics build/<name>/topics.json --hidden 176 --steps 9000 --out build/<name>/writer.pt
 """
 import argparse, json, math, time
 import torch, torch.nn as nn
@@ -24,8 +24,13 @@ class TopicGRU(nn.Module):
         return torch.clamp(torch.tanh(self.emb[t]) + MIX * mind, -1.0, 1.0)
 
 
+# Digits and the comma are always in the vocabulary, so a number quoted in an answer, such as the parameter count,
+# never changes the vocabulary it is counted from. model/corpus/corpus.mjs counts it the same way.
+ALWAYS = set("0123456789,\n")
+
+
 def encode(topics):
-    chars = sorted(set("".join(a for t in topics for a in t["answers"])) | {"\n"})
+    chars = sorted(set("".join(a for t in topics for a in t["answers"])) | ALWAYS)
     stoi = {c: i for i, c in enumerate(chars)}
     seqs = [[[stoi[c] for c in a + "\n"] for a in t["answers"]] for t in topics]
     return chars, seqs

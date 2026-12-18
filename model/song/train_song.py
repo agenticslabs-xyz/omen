@@ -1,6 +1,6 @@
-"""Train Omen's song head: a small note GRU that starts from Omen's state.
+"""Train the song head: a small note GRU that starts from the model's state.
 
-Each phrase starts from tanh(E[mode]) plus a fixed mix of the state Omen's mind is in after an answer, clamped.
+Each phrase starts from tanh(E[mode]) plus a fixed mix of the state the model's mind is in after an answer, clamped.
 On chain the mode is picked from that same state by a fixed projection, so the state decides both the mode and
 the start. The mix projection is fixed and seeded here, and training uses real states, so the head learns to
 sing from the starts it will meet on chain.
@@ -28,7 +28,7 @@ class SongGRU(nn.Module):
 
 
 def projections(H, hs, classes, seed):
-    """Fixed int8 projections from Omen's state: one picks the mode, one mixes the state into the start."""
+    """Fixed int8 projections from the model's state: one picks the mode, one mixes the state into the start."""
     r = np.random.default_rng(seed)
     pc = np.clip(np.round(r.normal(0, 60, (classes, H))), -127, 127).astype(np.int64)
     pm = np.clip(np.round(r.normal(0, 60, (hs, H))), -127, 127).astype(np.int64)
@@ -63,7 +63,7 @@ def main():
     m_int = np.clip(raw >> shift_m, -127, 127)
     shift_c = 8
     score = (states @ pc.T) >> shift_c
-    # Omen's states share a common direction, so a plain argmax nearly always picks one mode. A fixed offset per
+    # the model's states share a common direction, so a plain argmax nearly always picks one mode. A fixed offset per
     # mode, tuned on real states, spreads the picks.
     # The states come in clusters, one per answer line, so the step shrinks as it goes and the best offsets are kept.
     bias = np.zeros(C, dtype=np.int64)

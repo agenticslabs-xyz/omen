@@ -1,7 +1,10 @@
-// Trains Omen's router on the corpus questions, quantizes it to int8 and picks the unknown margin.
-// Deterministic: the same corpus gives the same router.
-// usage: node scripts/router-train.mjs model/data/v3/topics.json model/out/router.json [--buckets 4096] [--margin N]
+// Trains a model's router on the corpus questions and quantizes it to int8. Deterministic: the same corpus gives the
+// same router. With --heldout it scores each held-out set in that folder, and without --margin it scores a range of
+// margins so you can pick one.
+// usage: node scripts/router-train.mjs build/<name>/topics.json build/<name>/router.json [--margin N] [--seed N]
+//        [--buckets 4096] [--heldout characters/<name>/heldout] [--show]
 import fs from "node:fs";
+import path from "node:path";
 import { features, classify, toBytes } from "../web/router.js";
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -62,8 +65,8 @@ const router = {
 
 // Score a held-out set for a given margin. A and B: right topic, C and D: unknown, L: right live topic.
 function score(set, margin) {
-  const lines = fs.readFileSync(`scripts/${set}.txt`, "utf8").split("\n").filter(Boolean);
-  const labels = JSON.parse(fs.readFileSync(`scripts/${set}-labels.json`, "utf8"));
+  const lines = fs.readFileSync(path.join(heldDir, `${set}.txt`), "utf8").split("\n").filter(Boolean);
+  const labels = JSON.parse(fs.readFileSync(path.join(heldDir, `${set}-labels.json`), "utf8"));
   const tally = {}, miss = [];
   let bucket = "";
   for (const q of lines) {
@@ -79,13 +82,12 @@ function score(set, margin) {
 }
 const fmt = (tally) => Object.entries(tally).map(([k, v]) => `${k} ${Math.round((100 * v.ok) / v.n)}%`).join(" ");
 
-const tuning = ["heldout", "heldout2", "heldout3"];
-const report = process.argv.includes("--report") ? ["heldout4"] : [];
+const heldDir = arg("--heldout", null);
+const tuning = heldDir ? fs.readdirSync(heldDir).filter((f) => f.endsWith(".txt")).sort().map((f) => f.slice(0, -4)) : [];
 const margins = arg("--margin", null) !== null ? [Number(arg("--margin"))] : [0, 20, 40, 60, 80, 100, 120, 150, 180, 220];
-for (const m of margins) console.log(`margin ${m}: ` + tuning.map((set) => `${set} ${fmt(score(set, m).tally)}`).join("  "));
+if (tuning.length) for (const m of margins) console.log(`margin ${m}: ` + tuning.map((set) => `${set} ${fmt(score(set, m).tally)}`).join("  "));
 router.margin = Number(arg("--margin", 0));
-if (process.argv.includes("--show")) for (const set of [...tuning, ...report]) for (const l of score(set, router.margin).miss) console.log(l);
-for (const set of report) console.log(`REPORT margin ${router.margin}: ${set} ${fmt(score(set, router.margin).tally)}`);
+if (process.argv.includes("--show")) for (const set of tuning) for (const l of score(set, router.margin).miss) console.log(l);
 
 if (outPath) {
   fs.writeFileSync(outPath, JSON.stringify({

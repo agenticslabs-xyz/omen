@@ -1,5 +1,5 @@
-// What a wallet shows for a piece of Omen's collection: the metadata, the picture as a PNG in the dots the site draws,
-// a song as its score and a WAV. Built from the evidence in the absorb transaction's logs, so it shows exactly what
+// What a wallet shows for a piece of a model's collection: the metadata, the picture as a PNG in the dots the site draws,
+// a song as a dotted note over its melody and a WAV. Built from the evidence in the absorb transaction's logs, so it shows exactly what
 // the program made. Runs in Workers, Node and browsers.
 
 import { melody } from "./art.js";
@@ -59,7 +59,9 @@ export function pictureRgb(px, size = 32, S = 512) {
   return cv;
 }
 
-// A song's score: eight eighths a row, each note a bar at its pitch, coloured along the song. Same as the site's strip.
+// A song as a picture in the same 32 by 32 dots: a pair of beamed notes, with the melody traced faintly behind it.
+// Each column of the trace is two steps of the song, lit at the height of the note sounding then. at is the note
+// playing now, or -1, and its part of the trace is lit fully. Returns dot values like a picture: colour << 4 | light.
 const RANGE = 24;
 export function notesOf(vocab, notes) {
   const out = [];
@@ -70,23 +72,54 @@ export function notesOf(vocab, notes) {
   });
   return out;
 }
-export function scoreRgb(vocab, notes, steps = 64, S = 512) {
-  const cv = canvas(S, S);
-  const per = 8, rows = Math.ceil(steps / per), pad = S * 0.08;
-  const rowH = (S - 2 * pad) / rows, cellW = (S - 2 * pad) / per;
-  for (let row = 0; row < rows; row++)
-    for (let col = 0; col < per; col++) cv.circle(pad + (col + 0.5) * cellW, pad + (row + 0.5) * rowH, 1.4, [255, 255, 255], 0.08);
-  for (const n of notesOf(vocab, notes)) {
-    let p = n.pos, left = n.len;
-    while (left > 0) {
-      const row = Math.floor(p / per), col = p % per, len = Math.min(left, per - col);
-      const y = pad + row * rowH + rowH / 2 - (n.k / RANGE - 0.5) * rowH * 0.8;
-      cv.bar(pad + col * cellW + 4, pad + (col + len) * cellW - 4, y, 6, colour(p / steps), 0.9);
-      p += len;
-      left -= len;
+
+// The note glyph, in grid units with dot centres at whole numbers plus a half.
+function inNote(x, y) {
+  const head = (cx, cy) => {
+    const dx = x - cx, dy = y - cy, c = Math.cos(-0.38), s = Math.sin(-0.38);
+    const u = dx * c - dy * s, v = dx * s + dy * c;
+    return (u / 4.1) ** 2 + (v / 2.9) ** 2 <= 1;
+  };
+  if (head(9.6, 24.2) || head(22.6, 21.2)) return true;
+  if (x >= 12.4 && x <= 14.2 && y >= 7 && y <= 23.4) return true;
+  if (x >= 25.4 && x <= 27.2 && y >= 4 && y <= 20.4) return true;
+  // The beam, sloping up from the first stem to the second.
+  const top = 7 - ((x - 12.4) / (27.2 - 12.4)) * 3;
+  return x >= 12.4 && x <= 27.2 && y >= top && y <= top + 3.6;
+}
+
+export function songDots(vocab, notes, steps = 64, at = -1) {
+  const size = 32, px = new Uint8Array(size * size);
+  const SS = 6;
+  for (let r = 0; r < size; r++)
+    for (let c = 0; c < size; c++) {
+      let hit = 0;
+      for (let i = 0; i < SS; i++) for (let j = 0; j < SS; j++) hit += inNote(c + (j + 0.5) / SS, r + (i + 0.5) / SS);
+      const light = Math.round((hit / (SS * SS)) * 15);
+      if (light) px[r * size + c] = (Math.round(Math.max(0, Math.min(1, (c - 6 + r - 4) / 44)) * 15) << 4) | light;
     }
+  // The trace: the note sounding at the start of each column, joined to the column before it.
+  const list = notesOf(vocab, notes);
+  const per = steps / size;
+  let prev = -1;
+  for (let c = 0; c < size; c++) {
+    const p = c * per;
+    const i = list.findLastIndex((n) => n.pos <= p);
+    if (i < 0) continue;
+    const r = Math.round(29 - (list[i].k / RANGE) * 26);
+    const light = i === at ? 15 : 4, colourAt = Math.round((p / steps) * 15) << 4;
+    const [r0, r1] = prev < 0 ? [r, r] : [Math.min(r, prev), Math.max(r, prev)];
+    for (let y = r0; y <= r1; y++) {
+      const o = y * size + c, l = y === r ? light : Math.min(light, 3);
+      if ((px[o] & 15) < l) px[o] = colourAt | l;
+    }
+    prev = r;
   }
-  return cv;
+  return px;
+}
+
+export function songRgb(vocab, notes, steps = 64, S = 512) {
+  return pictureRgb(songDots(vocab, notes, steps), 32, S);
 }
 
 // The collection's own picture: a ring of dots in Omen's colours.
@@ -182,9 +215,13 @@ export function wav(art, notes, tonic, rate = 22050) {
 
 // ---- metadata ----
 
+// The names a wallet shows. collection must match COLLECTION_NAME in program/src/gallery.rs, which the program writes
+// into the collection on chain. The relayer sets these from NAME, COLLECTION_NAME and SYMBOL.
+export const BRAND = { name: "Omen-1", collection: "OMEN-1", symbol: "OMEN" };
+
 // base: where the metadata lives, such as https://omen.agenticslabs.xyz/nft. ev: the parsed evidence. name: the
 // piece's name on chain. modes: the song GRU's mode names. evidence: the absorb transaction.
-export function metadata({ base, site, mind, index, ev, name, modes, evidence, cluster = "devnet" }) {
+export function metadata({ base, site, mind, index, ev, name, modes, evidence, cluster = "devnet", brand = BRAND }) {
   const a = ev.art;
   const kind = a.draws && a.sings ? "Picture and song" : a.draws ? "Picture" : "Song";
   const path = `${base}/${mind}/${index}`;
@@ -198,8 +235,8 @@ export function metadata({ base, site, mind, index, ev, name, modes, evidence, c
   if (evidence) attrs.push({ trait_type: "Evidence", value: evidence });
   return {
     name,
-    symbol: "OMEN",
-    description: `Omen-1 ${made} this on Solana ${cluster} for reply #${index}, in slot ${ev.slot}. Every ${a.draws && a.sings ? "dot and note" : a.draws ? "dot" : "note"} was worked out in a transaction, and the evidence is in the logs of ${evidence ? `transaction ${evidence}` : "its absorb transaction"}.`,
+    symbol: brand.symbol,
+    description: `${brand.name} ${made} this on Solana ${cluster} for reply #${index}, in slot ${ev.slot}. Every ${a.draws && a.sings ? "dot and note" : a.draws ? "dot" : "note"} was worked out in a transaction, and the evidence is in the logs of ${evidence ? `transaction ${evidence}` : "its absorb transaction"}.`,
     image: image.uri,
     ...(audio ? { animation_url: audio.uri } : {}),
     external_url: site,
@@ -208,11 +245,11 @@ export function metadata({ base, site, mind, index, ev, name, modes, evidence, c
   };
 }
 
-export function collectionMetadata({ base, site, cluster = "devnet" }) {
+export function collectionMetadata({ base, site, cluster = "devnet", brand = BRAND }) {
   return {
-    name: "OMEN-1",
-    symbol: "OMEN",
-    description: `Pictures and songs Omen-1 made on Solana ${cluster} for the people who asked. Each one is named by Omen and numbered in the order it was minted.`,
+    name: brand.collection,
+    symbol: brand.symbol,
+    description: `Pictures and songs ${brand.name} made on Solana ${cluster} for the people who asked. Each one is named by ${brand.name} and numbered in the order it was minted.`,
     image: `${base}/collection.png`,
     external_url: site,
     properties: { category: "image", files: [{ uri: `${base}/collection.png`, type: "image/png" }] },

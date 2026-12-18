@@ -1,0 +1,14 @@
+{
+ "what exactly are you": ["who are you"],
+ "which person made you": ["who made you"],
+ "what are you here for": ["why were you made"],
+ "how many weights do you have": ["how big are you"],
+ "where do you run": ["where are you"],
+ "which slot are we in": ["what slot is it"],
+ "what's the time right now": ["what time is it"],
+ "hey sprout how are things": ["how are you", "hello"],
+ "can you make me a picture": ["draw me something"],
+ "play me a little tune": ["sing me a song"],
+ "thanks a lot": ["thank you"],
+ "see you around": ["bye"]
+}

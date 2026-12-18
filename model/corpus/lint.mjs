@@ -1,5 +1,5 @@
-// Checks Omen's training text before it is used. Fails on AI writing tells, unknown characters and long answers.
-// usage: node model/corpus/lint.mjs model/data/omen.txt
+// Checks a model's training text before it is used. Fails on AI writing tells, unknown characters and long answers.
+// usage: node model/corpus/lint.mjs build/<name>/train.txt
 import fs from "node:fs";
 
 const text = fs.readFileSync(process.argv[2], "utf8");

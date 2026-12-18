@@ -1,0 +1,22 @@
+# Held-out questions. The engine never trains on these, so they show how the model does on wording it has not seen.
+# Write them before you look at any results, and never copy them into character.mjs.
+# A: new wording for a topic the character knows. heldout-labels.json names the topic each one should reach.
+what exactly are you
+which person made you
+what are you here for
+how many weights do you have
+where do you run
+which slot are we in
+what's the time right now
+hey sprout how are things
+can you make me a picture
+play me a little tune
+thanks a lot
+see you around
+# D: questions the character knows nothing about. These should go off topic.
+what is the capital of peru
+how do i bake bread
+who won the football last night
+what is a good book to read
+how tall is a giraffe
+recommend me a film

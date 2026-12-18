@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 
 # Local settings. For devnet, change these and put RELAYER_KEY in a secret (wrangler secret put RELAYER_KEY).
-# Every minute: keeps Omen's journal moving. Every 30 minutes it also closes abandoned replies and returns their rent.
+# Every minute: keeps the journal moving. Every 30 minutes it also closes abandoned replies and returns their rent.
 [triggers]
 crons = ["* * * * *"]
 
@@ -15,6 +15,9 @@ MODEL_ID = "J6evzFayEsVjujeYV8eS1waPQghsVAz8LztCT2y8nhco"
 ART_ID = "Aid8cbYg4TNRhWd24bDmwB2RegYe4WzUtbaau6UiSbCw"
 LETTERS_PER_STEP = "2"
 ASKS_PER_HOUR = "30"
+NAME = "Omen-1"
+COLLECTION_NAME = "OMEN-1"
+SYMBOL = "OMEN"
 
 # Rate limits per visitor, enforced across Cloudflare. A question needs about one step call a second while it is written.
 [[ratelimits]]
@@ -60,3 +63,6 @@ MODEL_ID = "EPQVQbPSBLA7vpwWsHM9rpDDywHaeV2ePNALBMjKjpgF"
 ART_ID = "C83erGbKfJMNrB3kFodLZkUfiQTZcU2YYZZNZBs42t5z"
 LETTERS_PER_STEP = "2"
 ASKS_PER_HOUR = "30"
+NAME = "Omen-1"
+COLLECTION_NAME = "OMEN-1"
+SYMBOL = "OMEN"

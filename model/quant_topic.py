@@ -3,7 +3,7 @@
 The router weights come from scripts/router-train.mjs. The topic start states come from the writer checkpoint.
 Layout of the router section is in program/src/router.rs.
 
-usage: python quant_topic.py --ckpt out/w176.pt --router out/router.json --topics data/v7/topics.json --out out/omen-v7.bin
+usage: python model/quant_topic.py --ckpt build/<name>/writer.pt --router build/<name>/router.json --topics build/<name>/topics.json --out build/<name>/weights.bin
 """
 import argparse, base64, hashlib, json, struct
 import numpy as np

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { LuActivity, LuBlocks, LuBrainCircuit, LuCircleCheck, LuCircleX, LuCpu, LuDatabase, LuRadio, LuRoute, LuScale, LuScanSearch, LuMessageSquare } from 'react-icons/lu';
+import { LuActivity, LuAudioLines, LuBinary, LuBlocks, LuBrain, LuBrainCircuit, LuCaseUpper, LuCircleCheck, LuCircleX, LuCode, LuCog, LuCpu, LuDatabase, LuFingerprint, LuGlobe, LuImage, LuLayers, LuMessageSquare, LuPalette, LuPenLine, LuRadio, LuRoute, LuScale, LuScanSearch, LuTag } from 'react-icons/lu';
 import Orb, { orb } from './components/Orb.jsx';
 import { useConfig, useLive, useProgramFeed, useJournal, useGallery, explorer, ask, recomputeFromLogs, findEvidenceSig, loadModel, loadArt } from './lib/chain.js';
 import { WalletPicker, WalletChip } from './components/Wallet.jsx';
@@ -640,7 +640,6 @@ function paramsOf(m) {
 function Specs({ cfg, live, model, art, stepCu, last }) {
   const m = model?.model;
   const p = paramsOf(m);
-  const lps = cfg?.lettersPerStep ?? 1;
   const cu = stepCu ?? MEASURED_STEP_CU;
   return (
     <Section id="specs" kicker="Specs" title="All of Omen lives on-chain" intro="His weights, memory and program are Solana accounts that anyone can open in the explorer.">
@@ -672,7 +671,7 @@ function Specs({ cfg, live, model, art, stepCu, last }) {
       </div>
       <div className="lower">
         <Verify cfg={cfg} live={live} last={last} />
-        <ModelCard cfg={cfg} model={model} art={art} params={p} lps={lps} />
+        <ModelCard cfg={cfg} model={model} art={art} params={p} />
       </div>
     </Section>
   );
@@ -807,42 +806,54 @@ function Verify({ cfg, live, last }) {
   );
 }
 
-function ModelCard({ cfg, model, art, params, lps }) {
+function ModelCard({ cfg, model, art, params }) {
   const a = art?.art;
   const m = model?.model;
   const modelRows = [
-    ['Name', params ? `Omen-1-${Math.round(params.total / 1000)}K-Q8` : 'Omen-1'],
-    ['Type', 'Consensus Language Model'],
-    ['Router', m?.router ? `Hashed n-grams, ${fmt(m.router.buckets)} buckets` : ''],
-    ['Writer', m ? `Character GRU, ${m.H} hidden units` : ''],
-    ['Alphabet', m ? `${m.V} characters` : ''],
-    ['Precision', '8-bit integer'],
-    ['Letters per transaction', String(lps)],
-    ...(a ? [['Image', `${a.pic.size} by ${a.pic.size} pattern network`], ['Audio', `Note GRU, ${a.song.H} hidden units`]] : []),
+    [LuTag, 'Name', params ? `Omen-1-${Math.round(params.total / 1000)}K-Q8` : 'Omen-1'],
+    [LuLayers, 'Type', 'Consensus Language Model'],
+    [LuCog, 'Engine', site.github ? <a href={site.github} target="_blank" rel="noreferrer" className="link">Omen engine, open source</a> : 'Omen engine'],
+    [LuRoute, 'Router', m?.router ? `Hashed n-grams, ${fmt(m.router.buckets)} buckets` : ''],
+    [LuPenLine, 'Writer', m ? `Character GRU, ${m.H} hidden units` : ''],
+    [LuCaseUpper, 'Alphabet', m ? `${m.V} characters` : ''],
+    [LuBinary, 'Precision', '8-bit integer'],
+    ...(a ? [[LuImage, 'Image', `${a.pic.size} by ${a.pic.size} pattern network`], [LuAudioLines, 'Audio', `Note GRU, ${a.song.H} hidden units`]] : []),
   ];
   const chainRows = [
-    ['Runtime', 'Solana sBPF'],
-    ['Network', cfg ? cap(cfg.cluster) : ''],
-    ['Program', cfg ? <Addr cfg={cfg} id={cfg.program} /> : ''],
-    ['Weights account', cfg ? <Addr cfg={cfg} id={cfg.model} /> : ''],
-    ['Mind account', cfg ? <Addr cfg={cfg} id={cfg.mind} /> : ''],
-    ...(cfg?.art ? [['Art account', <Addr cfg={cfg} id={cfg.art} />]] : []),
+    [LuCpu, 'Runtime', 'Solana sBPF'],
+    [LuGlobe, 'Network', cfg ? cap(cfg.cluster) : ''],
+    [LuCode, 'Program', cfg ? <Addr cfg={cfg} id={cfg.program} /> : ''],
+    [LuDatabase, 'Weights account', cfg ? <Addr cfg={cfg} id={cfg.model} /> : ''],
+    [LuBrain, 'Mind account', cfg ? <Addr cfg={cfg} id={cfg.mind} /> : ''],
+    ...(cfg?.art ? [[LuPalette, 'Art account', <Addr cfg={cfg} id={cfg.art} />]] : []),
     // Two even lines instead of one that wraps unevenly.
-    ['Weights SHA-256', model ? <span className="hash">{model.sha256.slice(0, 32)}<br />{model.sha256.slice(32)}</span> : ''],
+    [LuFingerprint, 'Weights SHA-256', model ? <span className="hash">{model.sha256.slice(0, 32)}<br />{model.sha256.slice(32)}</span> : ''],
+  ];
+  const cols = [
+    ['Model', modelRows],
+    ['On chain', chainRows],
   ];
   return (
     <div className="box reveal">
       <p className="box-title">Model card</p>
       <div className="card-cols">
-        {[modelRows, chainRows].map((rows, i) => (
-          <dl key={i} className="card-list">
-            {rows.map(([k, v]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{v}</dd>
-              </div>
-            ))}
-          </dl>
+        {cols.map(([title, rows]) => (
+          <div key={title} className="card-col">
+            <p className="card-head">{title}</p>
+            <dl className="card-list">
+              {rows.map(([Icon, k, v]) => (
+                <div key={k}>
+                  <dt>
+                    <span className="card-icon" aria-hidden="true">
+                      <Icon />
+                    </span>
+                    {k}
+                  </dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         ))}
       </div>
     </div>

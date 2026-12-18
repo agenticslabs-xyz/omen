@@ -1,5 +1,5 @@
 // States the art heads read, for training the song head and tuning the picture head: with ART=1, the mind a request
-// to draw or sing finds (with the program's slot noise), otherwise Omen's final states after real answers.
+// to draw or sing finds (with the program's slot noise), otherwise the model's final states after real answers.
 // Each answer starts from the state the previous one left, as the mind does on chain.
 // The art only runs after a request to draw or sing, so with ART=1 about a third of the questions are such requests and
 // only their states are kept. The mind still moves through every other answer in between.
@@ -24,7 +24,7 @@ for (let i = 0; states.length < +count; i++) {
   const u = (i * 2654435761) >>> 0;
   const topic = artOnly && u % 3 === 0 ? art[(u >>> 8) % 3] : u % m.router.topics;
   const r = writeReply(m, rec, mind, topic);
-  // The art heads read the mind the question finds, with the slot noise the program adds, before Omen writes.
+  // The art heads read the mind the question finds, with the slot noise the program adds, before the model writes.
   if (!artOnly || art.includes(topic)) states.push({ topic, label: m.router.labels[topic], text: r.text.slice(0, 60), h: Array.from(artOnly ? artInput(mind, rec.slot, rec.index) : r.h) });
   mind = r.h;
   // Now and then the mind is fresh, as after a new model.
